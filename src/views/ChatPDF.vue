@@ -1,7 +1,7 @@
 <template>
   <div class="chat-pdf" :class="{ 'dark': isDark }">
     <div class="chat-container">
-      <!-- 左侧边栏 -->
+      <!-- 宸︿晶杈规爮 -->
       <div class="sidebar">
         <div class="sidebar-header">
           <a href="#" class="logo-link" @click="handleLogoClick">
@@ -31,12 +31,12 @@
         </div>
       </div>
       
-      <!-- 主要内容区域 -->
+      <!-- 涓昏鍐呭鍖哄煙 -->
       <div class="chat-main">
-        <!-- 未上传文件时显示上传界面 -->
-        <div v-if="!currentPdfName" class="upload-welcome">
+        <!-- 鏈笂浼犳枃浠舵椂鏄剧ず涓婁紶鐣岄潰 -->
+        <div v-show="!currentPdfName" class="upload-welcome">
           <h1 class="main-title">
-            与任何 <span class="highlight">PDF</span> 对话
+            与任意 <span class="highlight">PDF</span> 对话
           </h1>
           <div 
             class="drop-zone"
@@ -49,7 +49,7 @@
             }"
           >
             <div class="upload-content">
-              <!-- 添加上传状态显示 -->
+              <!-- 娣诲姞涓婁紶鐘舵€佹樉绀?-->
               <div v-if="isUploading" class="upload-status">
                 <div class="spinner"></div>
                 <div class="upload-progress">
@@ -59,7 +59,7 @@
               </div>
               <template v-else>
                 <DocumentArrowUpIcon class="upload-icon" />
-                <p class="upload-text">点击上传，或将PDF拖拽到此处</p>
+                <p class="upload-text">点击上传，或将 PDF 拖拽到此处</p>
                 <input 
                   type="file"
                   accept=".pdf"
@@ -73,35 +73,72 @@
                   @click="triggerFileInput"
                 >
                   <ArrowUpTrayIcon class="icon" />
-                  上传PDF
+                  上传 PDF
                 </button>
               </template>
             </div>
           </div>
         </div>
 
-        <!-- 已上传文件时显示分栏界面 -->
-        <div v-else class="split-view">
-          <!-- PDF 预览组件 -->
+        <!-- 宸蹭笂浼犳枃浠舵椂鏄剧ず鍒嗘爮鐣岄潰 -->
+        <div v-show="!!currentPdfName" :key="`split-${currentChatId || 'empty'}-${messageListVersion}`" class="split-view">
+          <!-- PDF 棰勮缁勪欢 -->
           <PDFViewer 
             :file="pdfFile"
             :fileName="currentPdfName"
+            :activePage="activeCitationPage"
           />
 
-          <!-- 聊天区域 -->
+          <!-- 鑱婂ぉ鍖哄煙 -->
           <div class="chat-view">
             <div class="messages" ref="messagesRef">
-              <ChatMessage
+              <div
                 v-for="(message, index) in currentMessages"
-                :key="index"
-                :message="message"
-                :is-stream="isStreaming && index === currentMessages.length - 1"
-              />
+                :key="`${messageListVersion}-${index}-${message.role}`"
+                class="message-block"
+              >
+                <ChatMessage
+                  :message="message"
+                  :is-stream="isStreaming && index === currentMessages.length - 1"
+                />
+                <div v-if="message.citations?.length" class="citation-panel">
+                  <div class="citation-header">引用来源</div>
+                  <div
+                    v-for="(citation, citationIndex) in message.citations"
+                    :key="`${index}-${citationIndex}`"
+                    class="citation-item"
+                    role="button"
+                    tabindex="0"
+                    @click="jumpToCitation(citation)"
+                    @keydown.enter.prevent="jumpToCitation(citation)"
+                  >
+                    <div class="citation-meta">
+                      <span>第 {{ citation.pageNumber ?? '-' }} 页</span>
+                      <span>片段 {{ (citation.chunkIndex ?? 0) + 1 }}</span>
+                      <span v-if="citation.score != null">相似度 {{ formatScore(citation.score) }}</span>
+                    </div>
+                    <div class="citation-snippet">{{ citation.snippet }}</div>
+                    <div class="citation-actions">
+                      <button class="citation-action ghost" @click.stop="copyCitationSnippet(citation)">
+                        复制引用片段
+                      </button>
+                      <button class="citation-action primary" @click.stop="focusCitationPage(citation)">
+                        仅看本页问答
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
             
             <div class="input-area">
+              <div v-if="pageScopedCitation" class="page-scope-banner">
+                <span>接下来仅基于第 {{ pageScopedCitation.pageNumber }} 页回答</span>
+                <button class="clear-scope-button" @click="clearPageScope">取消</button>
+              </div>
               <textarea
                 v-model="userInput"
+                @input="adjustTextareaHeight"
                 @keydown.enter.prevent="sendMessage()"
                 placeholder="请输入您的问题..."
                 rows="1"
@@ -125,16 +162,12 @@
 <script setup>
 import { ref, onMounted, nextTick, watch, onUnmounted } from 'vue'
 import { useDark } from '@vueuse/core'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { 
   DocumentArrowUpIcon,
   DocumentTextIcon,
   PaperAirplaneIcon,
   ArrowUpTrayIcon,
-  PlusIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon
+  PlusIcon
 } from '@heroicons/vue/24/outline'
 import ChatMessage from '../components/ChatMessage.vue'
 import { chatAPI } from '../services/api'
@@ -153,16 +186,12 @@ const currentMessages = ref([])
 const chatHistory = ref([])
 const currentPdfName = ref('')
 const isDragging = ref(false)
+const activeCitationPage = ref(1)
+const pageScopedCitation = ref(null)
+const messageListVersion = ref(0)
 const BASE_URL = 'http://localhost:8080'
 
-// 配置 marked
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-  sanitize: false
-})
-
-// 自动调整输入框高度
+// 鑷姩璋冩暣杈撳叆妗嗛珮搴?
 const adjustTextareaHeight = () => {
   const textarea = inputRef.value
   if (textarea) {
@@ -171,7 +200,7 @@ const adjustTextareaHeight = () => {
   }
 }
 
-// 滚动到底部
+// 婊氬姩鍒板簳閮?
 const scrollToBottom = async () => {
   await nextTick()
   if (messagesRef.value) {
@@ -179,14 +208,53 @@ const scrollToBottom = async () => {
   }
 }
 
-// 添加下载状态
+const formatScore = (score) => {
+  if (typeof score !== 'number') return '-'
+  return `${(score * 100).toFixed(1)}%`
+}
+
+const jumpToCitation = (citation) => {
+  const pageNumber = Number(citation?.pageNumber)
+  if (Number.isFinite(pageNumber) && pageNumber > 0) {
+    activeCitationPage.value = pageNumber
+  }
+}
+
+const copyCitationSnippet = async (citation) => {
+  if (!citation?.snippet) return
+
+  try {
+    await navigator.clipboard.writeText(citation.snippet)
+  } catch (error) {
+    console.error('复制引用片段失败:', error)
+  }
+}
+
+const focusCitationPage = (citation) => {
+  const pageNumber = Number(citation?.pageNumber)
+  if (!Number.isFinite(pageNumber) || pageNumber <= 0) return
+
+  activeCitationPage.value = pageNumber
+  pageScopedCitation.value = {
+    pageNumber,
+    snippet: citation.snippet || ''
+  }
+  inputRef.value?.focus()
+}
+
+const clearPageScope = () => {
+  pageScopedCitation.value = null
+}
+
+// 娣诲姞涓嬭浇鐘舵€?
 const isDownloadingPdf = ref(false)
 
-// 添加 pdfFile ref
+// 娣诲姞 pdfFile ref
 const pdfFile = ref(null)
 
-// 修改资源清理函数
+// 淇敼璧勬簮娓呯悊鍑芥暟
 const cleanupResources = () => {
+  messageListVersion.value += 1
   currentPdfName.value = ''
   currentMessages.value = []
   pdfFile.value = null
@@ -196,54 +264,56 @@ const cleanupResources = () => {
   uploadingFileName.value = ''
   userInput.value = ''
   isStreaming.value = false
+  activeCitationPage.value = 1
+  pageScopedCitation.value = null
   
-  // 重置输入框高度
+  // 閲嶇疆杈撳叆妗嗛珮搴?
   if (inputRef.value) {
     inputRef.value.style.height = 'auto'
   }
 }
 
-// 修改 logo 点击处理
+// 淇敼 logo 鐐瑰嚮澶勭悊
 const handleLogoClick = (event) => {
   event.preventDefault()
   cleanupResources()
   router.push('/')
 }
 
-// 修改 startNewChat 方法
+// 淇敼 startNewChat 鏂规硶
 const startNewChat = () => {
   try {
-    // 清理所有状态
+    // 娓呯悊鎵€鏈夌姸鎬?
     cleanupResources()
     
-    // 重置文件相关状态
+    // 閲嶇疆鏂囦欢鐩稿叧鐘舵€?
     pdfFile.value = null
     currentPdfName.value = ''
     currentChatId.value = null
     
-    // 重置消息
+    // 閲嶇疆娑堟伅
     currentMessages.value = []
     
-    // 重置上传状态
+    // 閲嶇疆涓婁紶鐘舵€?
     isUploading.value = false
     uploadingFileName.value = ''
     
-    // 重置输入
+    // 閲嶇疆杈撳叆
     userInput.value = ''
     if (inputRef.value) {
       inputRef.value.style.height = 'auto'
     }
     
-    // 重置滚动位置
+    // 閲嶇疆婊氬姩浣嶇疆
     if (messagesRef.value) {
       messagesRef.value.scrollTop = 0
     }
   } catch (error) {
-    console.error('开始新对话失败:', error)
+    console.error('寮€濮嬫柊瀵硅瘽澶辫触:', error)
   }
 }
 
-// 修改 loadChat 方法
+// 淇敼 loadChat 鏂规硶
 const loadChat = async (chatId) => {
   if (!chatId) return
   
@@ -251,19 +321,20 @@ const loadChat = async (chatId) => {
   currentChatId.value = chatId
   
   try {
-    // 加载消息历史
+    // 鍔犺浇娑堟伅鍘嗗彶
     const messages = await chatAPI.getChatMessages(chatId, 'pdf')
+    messageListVersion.value += 1
     currentMessages.value = messages.map(msg => ({
       ...msg,
       isMarkdown: msg.role === 'assistant'
     }))
 
-    // 从服务器获取 PDF
+    // 浠庢湇鍔″櫒鑾峰彇 PDF
     isDownloadingPdf.value = true
     const response = await fetch(`${BASE_URL}/ai/pdf/file/${chatId}`)
     if (!response.ok) throw new Error('获取 PDF 失败')
     
-    // 获取文件名
+    // 鑾峰彇鏂囦欢鍚?
     const contentDisposition = response.headers.get('content-disposition')
     let filename = 'document.pdf'
     if (contentDisposition) {
@@ -273,8 +344,10 @@ const loadChat = async (chatId) => {
       }
     }
     
-    // 更新当前文件名和历史记录中的标题
+    // 鏇存柊褰撳墠鏂囦欢鍚嶅拰鍘嗗彶璁板綍涓殑鏍囬
     currentPdfName.value = filename
+    activeCitationPage.value = 1
+    pageScopedCitation.value = null
     const chatIndex = chatHistory.value.findIndex(c => c.id === chatId)
     if (chatIndex !== -1) {
       chatHistory.value[chatIndex].title = filename
@@ -283,7 +356,7 @@ const loadChat = async (chatId) => {
     const blob = await response.blob()
     pdfFile.value = new File([blob], filename, { type: 'application/pdf' })
   } catch (error) {
-    console.error('加载失败:', error)
+    console.error('鍔犺浇澶辫触:', error)
     const errorMessage = {
       role: 'assistant',
       content: '加载失败，请重试。',
@@ -296,7 +369,7 @@ const loadChat = async (chatId) => {
   }
 }
 
-// 加载聊天历史
+// 鍔犺浇鑱婂ぉ鍘嗗彶
 const loadChatHistory = async () => {
   try {
     const history = await chatAPI.getChatHistory('pdf')
@@ -305,12 +378,12 @@ const loadChatHistory = async () => {
       await loadChat(history[0].id)
     }
   } catch (error) {
-    console.error('加载聊天历史失败:', error)
+    console.error('鍔犺浇鑱婂ぉ鍘嗗彶澶辫触:', error)
     chatHistory.value = []
   }
 }
 
-// 处理文件拖放
+// 澶勭悊鏂囦欢鎷栨斁
 const handleDrop = async (event) => {
   event.preventDefault()
   isDragging.value = false
@@ -318,28 +391,28 @@ const handleDrop = async (event) => {
   const files = event.dataTransfer.files
   if (files.length === 0) return
   
-  // 获取第一个文件
+  // 鑾峰彇绗竴涓枃浠?
   const file = files[0]
   
-  // 检查是否为 PDF 文件
+  // 妫€鏌ユ槸鍚︿负 PDF 鏂囦欢
   if (file.type !== 'application/pdf') {
     alert('请上传 PDF 文件')
     return
   }
   
-  // 设置上传状态和文件名
+  // 璁剧疆涓婁紶鐘舵€佸拰鏂囦欢鍚?
   isUploading.value = true
   uploadingFileName.value = file.name
   
   try {
-    // 创建 FormData
+    // 鍒涘缓 FormData
     const formData = new FormData()
     formData.append('file', file)
     
-    // 生成临时 chatId 或使用现有的
+    // 鐢熸垚涓存椂 chatId 鎴栦娇鐢ㄧ幇鏈夌殑
     const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
     
-    // 发送上传请求，修正 API 路径
+    // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
     const response = await fetch(`${BASE_URL}/ai/pdf/upload/${uploadChatId}`, {
       method: 'POST',
       body: formData
@@ -351,35 +424,39 @@ const handleDrop = async (event) => {
     
     const data = await response.json()
     
-    // 保存聊天 ID 和文件名
-    currentChatId.value = data.chatId || uploadChatId
+    // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
+    currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
     currentPdfName.value = file.name
     pdfFile.value = file
+    activeCitationPage.value = 1
+    pageScopedCitation.value = null
     
-    // 添加到聊天历史
+    // 娣诲姞鍒拌亰澶╁巻鍙?
     const newChat = {
       id: currentChatId.value,
       title: `PDF对话: ${file.name.slice(0, 20)}${file.name.length > 20 ? '...' : ''}`
     }
     
-    // 更新聊天历史 - 避免重复添加
+    // 鏇存柊鑱婂ぉ鍘嗗彶 - 閬垮厤閲嶅娣诲姞
     if (!chatHistory.value.some(chat => chat.id === currentChatId.value)) {
       chatHistory.value = [newChat, ...chatHistory.value]
     }
     
-    // 清空消息
+    // 娓呯┖娑堟伅
     currentMessages.value = []
+    messageListVersion.value += 1
+    messageListVersion.value += 1
     
-    // 添加系统消息
+    // 娣诲姞绯荤粺娑堟伅
     currentMessages.value.push({
       role: 'assistant',
-      content: `已上传 PDF 文件: ${file.name}。您可以开始提问了。`,
+      content: `已上传 PDF 文件：${file.name}。您可以开始提问了。`,
       timestamp: new Date(),
       isMarkdown: true
     })
     
   } catch (error) {
-    console.error('上传失败:', error)
+    console.error('涓婁紶澶辫触:', error)
     alert('文件上传失败，请重试')
   } finally {
     isUploading.value = false
@@ -387,13 +464,13 @@ const handleDrop = async (event) => {
   }
 }
 
-// 处理拖拽悬停
+// 澶勭悊鎷栨嫿鎮仠
 const handleDragOver = (event) => {
   event.preventDefault()
   isDragging.value = true
 }
 
-// 处理拖拽离开
+// 澶勭悊鎷栨嫿绂诲紑
 const handleDragLeave = (event) => {
   event.preventDefault()
   isDragging.value = false
@@ -404,32 +481,38 @@ const triggerFileInput = () => {
   fileInput.click()
 }
 
-// 添加上传文件名状态（如果还没有的话）
+// 娣诲姞涓婁紶鏂囦欢鍚嶇姸鎬侊紙濡傛灉杩樻病鏈夌殑璇濓級
 const uploadingFileName = ref('')
 
-// 修改 sendMessage 方法
+// 淇敼 sendMessage 鏂规硶
 const sendMessage = async () => {
   if (!userInput.value.trim() || isStreaming.value) return
   
-  // 添加用户消息到聊天记录
+  const rawInput = userInput.value.trim()
+  const pageScope = pageScopedCitation.value
+  const scopedInput = pageScope
+    ? `请只基于这份 PDF 的第 ${pageScope.pageNumber} 页回答。如果答案超出该页，请明确说明无法仅凭这一页确认。用户问题：${rawInput}${pageScope.snippet ? `\n\n本页引用片段：${pageScope.snippet}` : ''}`
+    : rawInput
+
+  // 娣诲姞鐢ㄦ埛娑堟伅鍒拌亰澶╄褰?
   const userMessage = {
     role: 'user',
-    content: userInput.value,
+    content: rawInput,
     timestamp: new Date()
   }
   currentMessages.value.push(userMessage)
   
-  // 清空输入框并调整高度
-  const input = userInput.value
+  // 娓呯┖杈撳叆妗嗗苟璋冩暣楂樺害
+  const input = scopedInput
   userInput.value = ''
   if (inputRef.value) {
     inputRef.value.style.height = 'auto'
   }
   
-  // 滚动到底部
+  // 婊氬姩鍒板簳閮?
   await scrollToBottom()
   
-  // 添加一个空的助手消息作为流式响应的容器
+  // 娣诲姞涓€涓┖鐨勫姪鎵嬫秷鎭綔涓烘祦寮忓搷搴旂殑瀹瑰櫒
   const assistantMessageIndex = currentMessages.value.length
   currentMessages.value.push({
     role: 'assistant',
@@ -441,21 +524,21 @@ const sendMessage = async () => {
   try {
     isStreaming.value = true
     
-    // 发送请求到服务器
+    // 鍙戦€佽姹傚埌鏈嶅姟鍣?
     const reader = await chatAPI.sendPdfMessage(input, currentChatId.value)
     const decoder = new TextDecoder()
     let result = ''
     
-    // 处理流式响应
+    // 澶勭悊娴佸紡鍝嶅簲
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
       
       const chunk = decoder.decode(value, { stream: true })
-      console.log('收到流式响应块:', chunk)
+      console.log('鏀跺埌娴佸紡鍝嶅簲鍧?', chunk)
       result += chunk
       
-      // 使用索引直接替换整个消息对象，强制触发响应式更新
+      // 浣跨敤绱㈠紩鐩存帴鏇挎崲鏁翠釜娑堟伅瀵硅薄锛屽己鍒惰Е鍙戝搷搴斿紡鏇存柊
       currentMessages.value[assistantMessageIndex] = {
         role: 'assistant',
         content: result,
@@ -463,13 +546,24 @@ const sendMessage = async () => {
         isMarkdown: true
       }
       
-      // 确保 DOM 更新并滚动到底部
+      // 纭繚 DOM 鏇存柊骞舵粴鍔ㄥ埌搴曢儴
       await nextTick()
       await scrollToBottom()
     }
+
+    try {
+      const detail = await chatAPI.getPdfChatDetail(input, currentChatId.value)
+      currentMessages.value[assistantMessageIndex] = {
+        ...currentMessages.value[assistantMessageIndex],
+        content: detail?.answer || result,
+        citations: detail?.citations || []
+      }
+    } catch (detailError) {
+      console.error('加载引用来源失败:', detailError)
+    }
     
   } catch (error) {
-    console.error('发送消息失败:', error)
+    console.error('鍙戦€佹秷鎭け璐?', error)
     currentMessages.value[assistantMessageIndex] = {
       role: 'assistant',
       content: '发送消息失败，请重试。',
@@ -478,36 +572,37 @@ const sendMessage = async () => {
     }
   } finally {
     isStreaming.value = false
+    pageScopedCitation.value = null
     await scrollToBottom()
   }
 }
 
-// 同样需要修改文件上传处理函数
+// 鍚屾牱闇€瑕佷慨鏀规枃浠朵笂浼犲鐞嗗嚱鏁?
 const handleFileUpload = async (event) => {
   const files = event.target.files
   if (files.length === 0) return
   
   const file = files[0]
   
-  // 检查是否为 PDF 文件
+  // 妫€鏌ユ槸鍚︿负 PDF 鏂囦欢
   if (file.type !== 'application/pdf') {
     alert('请上传 PDF 文件')
     return
   }
   
-  // 设置上传状态和文件名
+  // 璁剧疆涓婁紶鐘舵€佸拰鏂囦欢鍚?
   isUploading.value = true
   uploadingFileName.value = file.name
   
   try {
-    // 创建 FormData
+    // 鍒涘缓 FormData
     const formData = new FormData()
     formData.append('file', file)
     
-    // 生成临时 chatId 或使用现有的
+    // 鐢熸垚涓存椂 chatId 鎴栦娇鐢ㄧ幇鏈夌殑
     const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
     
-    // 发送上传请求，修正 API 路径
+    // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
     const response = await fetch(`${BASE_URL}/ai/pdf/upload/${uploadChatId}`, {
       method: 'POST',
       body: formData
@@ -519,52 +614,54 @@ const handleFileUpload = async (event) => {
     
     const data = await response.json()
     
-    // 保存聊天 ID 和文件名
-    currentChatId.value = data.chatId || uploadChatId
+    // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
+    currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
     currentPdfName.value = file.name
     pdfFile.value = file
+    activeCitationPage.value = 1
+    pageScopedCitation.value = null
     
-    // 添加到聊天历史
+    // 娣诲姞鍒拌亰澶╁巻鍙?
     const newChat = {
       id: currentChatId.value,
       title: `PDF对话: ${file.name.slice(0, 20)}${file.name.length > 20 ? '...' : ''}`
     }
     
-    // 更新聊天历史 - 避免重复添加
+    // 鏇存柊鑱婂ぉ鍘嗗彶 - 閬垮厤閲嶅娣诲姞
     if (!chatHistory.value.some(chat => chat.id === currentChatId.value)) {
       chatHistory.value = [newChat, ...chatHistory.value]
     }
     
-    // 清空消息
+    // 娓呯┖娑堟伅
     currentMessages.value = []
     
-    // 添加系统消息
+    // 娣诲姞绯荤粺娑堟伅
     currentMessages.value.push({
       role: 'assistant',
-      content: `已上传 PDF 文件: ${file.name}。您可以开始提问了。`,
+      content: `已上传 PDF 文件：${file.name}。您可以开始提问了。`,
       timestamp: new Date(),
       isMarkdown: true
     })
     
   } catch (error) {
-    console.error('上传失败:', error)
+    console.error('涓婁紶澶辫触:', error)
     alert('文件上传失败，请重试')
   } finally {
     isUploading.value = false
     uploadingFileName.value = ''
-    // 清空文件输入，允许重新选择同一文件
+    // 娓呯┖鏂囦欢杈撳叆锛屽厑璁搁噸鏂伴€夋嫨鍚屼竴鏂囦欢
     event.target.value = ''
   }
 }
 
-// 监听清理事件
+// 鐩戝惉娓呯悊浜嬩欢
 onMounted(() => {
   loadChatHistory()
   adjustTextareaHeight()
 })
 
 onUnmounted(() => {
-  // 移除事件监听器
+  // 绉婚櫎浜嬩欢鐩戝惉鍣?
   window.removeEventListener('cleanupChatPDF', cleanupResources)
 })
 </script>
@@ -777,11 +874,40 @@ onUnmounted(() => {
       background: rgba(255, 255, 255, 0.98);
       border-top: 1px solid rgba(0, 0, 0, 0.05);
       display: flex;
+      flex-wrap: wrap;
       gap: 1rem;
       align-items: flex-end;
+
+      .page-scope-banner {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.85rem 1rem;
+        border-radius: 0.9rem;
+        background: rgba(147, 51, 234, 0.08);
+        color: #6b21a8;
+        font-size: 0.9rem;
+      }
+
+      .clear-scope-button {
+        border: none;
+        background: rgba(126, 34, 206, 0.12);
+        color: #6b21a8;
+        border-radius: 999px;
+        padding: 0.4rem 0.8rem;
+        cursor: pointer;
+        transition: background-color 0.2s ease;
+
+        &:hover {
+          background: rgba(126, 34, 206, 0.18);
+        }
+      }
       
       textarea {
         flex: 1;
+        min-width: 0;
         resize: none;
         border: 1px solid rgba(0, 0, 0, 0.1);
         background: white;
@@ -908,6 +1034,20 @@ onUnmounted(() => {
     .input-area {
       background: rgba(30, 30, 30, 0.98);
       border-top-color: rgba(255, 255, 255, 0.05);
+
+      .page-scope-banner {
+        background: rgba(147, 51, 234, 0.16);
+        color: #f3e8ff;
+      }
+
+      .clear-scope-button {
+        background: rgba(255, 255, 255, 0.12);
+        color: #f5d0fe;
+
+        &:hover {
+          background: rgba(255, 255, 255, 0.18);
+        }
+      }
       
       textarea {
         background: rgba(50, 50, 50, 0.95);
@@ -1179,7 +1319,7 @@ onUnmounted(() => {
     }
 
     .pdf-content {
-      position: relative;  // 添加相对定位
+      position: relative;  // 娣诲姞鐩稿瀹氫綅
       flex: 1;
       overflow-y: auto;
       background: #f1f1f1;
@@ -1198,8 +1338,8 @@ onUnmounted(() => {
         flex-direction: column;
         align-items: center;
         gap: 1rem;
-        z-index: 10;  // 确保加载提示在最上层
-        background: rgba(255, 255, 255, 0.9);  // 添加半透明背景
+        z-index: 10;  // 纭繚鍔犺浇鎻愮ず鍦ㄦ渶涓婂眰
+        background: rgba(255, 255, 255, 0.9);  // 娣诲姞鍗婇€忔槑鑳屾櫙
         padding: 2rem;
         border-radius: 1rem;
         box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
@@ -1242,6 +1382,99 @@ onUnmounted(() => {
       flex: 1;
       overflow-y: auto;
       padding: 1.5rem;
+
+      .message-block {
+        margin-bottom: 1rem;
+      }
+
+      .citation-panel {
+        margin-left: 3.5rem;
+        margin-top: -0.5rem;
+        margin-bottom: 0.75rem;
+        padding: 0.9rem 1rem;
+        border-radius: 0.9rem;
+        background: rgba(147, 51, 234, 0.06);
+        border: 1px solid rgba(147, 51, 234, 0.12);
+      }
+
+      .citation-header {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #7e22ce;
+        margin-bottom: 0.6rem;
+        letter-spacing: 0.02em;
+      }
+
+      .citation-item + .citation-item {
+        margin-top: 0.7rem;
+        padding-top: 0.7rem;
+        border-top: 1px solid rgba(147, 51, 234, 0.1);
+      }
+
+      .citation-item {
+        cursor: pointer;
+        border-radius: 0.7rem;
+        padding: 0.15rem 0.2rem;
+        transition: background-color 0.2s ease, transform 0.2s ease;
+
+        &:hover {
+          background: rgba(147, 51, 234, 0.08);
+          transform: translateY(-1px);
+        }
+
+        &:focus-visible {
+          outline: 2px solid rgba(147, 51, 234, 0.45);
+          outline-offset: 2px;
+        }
+      }
+
+      .citation-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem;
+        margin-bottom: 0.35rem;
+        font-size: 0.78rem;
+        color: #6b7280;
+      }
+
+      .citation-snippet {
+        font-size: 0.9rem;
+        line-height: 1.55;
+        color: #374151;
+        white-space: pre-wrap;
+      }
+
+      .citation-actions {
+        display: flex;
+        gap: 0.6rem;
+        margin-top: 0.8rem;
+        flex-wrap: wrap;
+      }
+
+      .citation-action {
+        border: none;
+        border-radius: 999px;
+        padding: 0.45rem 0.9rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.2s ease, background-color 0.2s ease;
+
+        &:hover {
+          transform: translateY(-1px);
+        }
+
+        &.ghost {
+          background: rgba(255, 255, 255, 0.9);
+          color: #6b21a8;
+          border: 1px solid rgba(147, 51, 234, 0.15);
+        }
+
+        &.primary {
+          background: #7e22ce;
+          color: #fff;
+        }
+      }
     }
 
     .input-area {
@@ -1366,6 +1599,45 @@ onUnmounted(() => {
 
     .chat-view {
       background: #1a1a1a;
+
+      .messages {
+        .citation-panel {
+          background: rgba(147, 51, 234, 0.12);
+          border-color: rgba(192, 38, 211, 0.18);
+        }
+
+        .citation-header {
+          color: #d8b4fe;
+        }
+
+        .citation-item + .citation-item {
+          border-top-color: rgba(216, 180, 254, 0.12);
+        }
+
+        .citation-item:hover {
+          background: rgba(216, 180, 254, 0.08);
+        }
+
+        .citation-meta {
+          color: #9ca3af;
+        }
+
+        .citation-snippet {
+          color: #e5e7eb;
+        }
+
+        .citation-action {
+          &.ghost {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: rgba(255, 255, 255, 0.08);
+            color: #f3e8ff;
+          }
+
+          &.primary {
+            background: #a855f7;
+          }
+        }
+      }
     }
   }
 }
@@ -1408,7 +1680,7 @@ onUnmounted(() => {
   }
 }
 
-// 添加动画
+// 娣诲姞鍔ㄧ敾
 @keyframes spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
