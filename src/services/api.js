@@ -16,6 +16,40 @@ const unwrapResult = async (response) => {
   return payload
 }
 
+const unwrapHistoryList = (res) => {
+  if (Array.isArray(res)) {
+    return res
+  }
+  if (Array.isArray(res?.data)) {
+    return res.data
+  }
+  if (Array.isArray(res?.data?.data)) {
+    return res.data.data
+  }
+  return []
+}
+
+const normalizeHistoryItem = (item, type = 'chat') => {
+  const rawItem = item && typeof item === 'object' ? item : { id: item }
+  const chatId = String(rawItem.chatId || rawItem.conversationId || rawItem.id || '')
+  const suffix = String(chatId || '').slice(-6)
+  const fallbackTitle = type === 'pdf'
+    ? `PDF对话 ${suffix}`
+    : type === 'service'
+      ? `咨询 ${suffix}`
+      : `对话 ${suffix}`
+  const title = rawItem.fileName || rawItem.title || fallbackTitle
+
+  return {
+    ...rawItem,
+    id: chatId,
+    chatId,
+    conversationId: chatId,
+    title,
+    fileName: rawItem.fileName || ''
+  }
+}
+
 export const chatAPI = {
   async sendMessage(data, chatId) {
     try {
@@ -43,15 +77,8 @@ export const chatAPI = {
   async getChatHistory(type = 'chat') {
     try {
       const response = await fetch(`${BASE_URL}/ai/history/${type}`)
-      const chatIds = await unwrapResult(response)
-      return (chatIds || []).map(id => ({
-        id,
-        title: type === 'pdf'
-          ? `PDF对话 ${id.slice(-6)}`
-          : type === 'service'
-            ? `咨询 ${id.slice(-6)}`
-            : `对话 ${id.slice(-6)}`
-      }))
+      const res = await unwrapResult(response)
+      return unwrapHistoryList(res).map(item => normalizeHistoryItem(item, type))
     } catch (error) {
       console.error('API Error:', error)
       return []
@@ -128,6 +155,51 @@ export const chatAPI = {
     try {
       const response = await fetch(`${BASE_URL}/ai/pdf/chat/detail?prompt=${encodeURIComponent(prompt)}&chatId=${chatId}`, {
         method: 'GET'
+      })
+
+      return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async uploadPdf(file, chatId) {
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const response = await fetch(`${BASE_URL}/ai/pdf/upload/${chatId}`, {
+        method: 'POST',
+        body: formData
+      })
+
+      return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async getPdfFile(chatId) {
+    try {
+      const response = await fetch(`${BASE_URL}/ai/pdf/file/${chatId}`)
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+
+      return response
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async deletePdfFile(chatId, fileName) {
+    try {
+      const response = await fetch(`${BASE_URL}/ai/pdf/${chatId}/file?fileName=${encodeURIComponent(fileName)}`, {
+        method: 'DELETE'
       })
 
       return await unwrapResult(response)

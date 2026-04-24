@@ -20,19 +20,27 @@
           </div>
           <div 
             v-for="chat in chatHistory" 
-            :key="chat.id"
+            :key="getHistoryChatId(chat)"
             class="history-item"
-            :class="{ 'active': currentChatId === chat.id }"
-            @click="loadChat(chat.id)"
+            :class="{ 'active': currentChatId === getHistoryChatId(chat) }"
+            @click="loadChat(getHistoryChatId(chat))"
           >
             <DocumentTextIcon class="icon" />
-            <span class="title">{{ chat.title || 'PDF对话' }}</span>
+            <span class="title">{{ getHistoryTitle(chat) }}</span>
           </div>
         </div>
       </div>
       
       <!-- 涓昏鍐呭鍖哄煙 -->
       <div class="chat-main">
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".pdf"
+          @change="handleFileUpload"
+          :disabled="isUploading"
+          class="file-input-global"
+        >
         <!-- 鏈笂浼犳枃浠舵椂鏄剧ず涓婁紶鐣岄潰 -->
         <div v-show="!currentPdfName" class="upload-welcome">
           <h1 class="main-title">
@@ -91,6 +99,22 @@
 
           <!-- 鑱婂ぉ鍖哄煙 -->
           <div class="chat-view">
+            <div class="current-pdf-bar">
+              <div class="current-pdf-name">
+                <DocumentTextIcon class="icon" />
+                <span>当前 PDF：{{ currentPdfName }}</span>
+              </div>
+              <div class="current-pdf-actions">
+                <button class="pdf-action-button" :disabled="isUploading || isDeletingPdf" @click="triggerFileInput">
+                  <ArrowUpTrayIcon class="icon" />
+                  重新上传
+                </button>
+                <button class="pdf-action-button danger" :disabled="isUploading || isDeletingPdf" @click="deleteCurrentPdf">
+                  <TrashIcon class="icon" />
+                  删除当前 PDF
+                </button>
+              </div>
+            </div>
             <div class="messages" ref="messagesRef">
               <div
                 v-for="(message, index) in currentMessages"
@@ -101,31 +125,39 @@
                   :message="message"
                   :is-stream="isStreaming && index === currentMessages.length - 1"
                 />
-                <div v-if="message.citations?.length" class="citation-panel">
+                <div v-if="message.citationsLoaded" class="citation-panel">
                   <div class="citation-header">引用来源</div>
+                  <template v-if="message.citations?.length">
                   <div
                     v-for="(citation, citationIndex) in message.citations"
                     :key="`${index}-${citationIndex}`"
                     class="citation-item"
-                    role="button"
-                    tabindex="0"
+                    :class="{ 'has-page': hasCitationPage(citation) }"
+                    :role="hasCitationPage(citation) ? 'button' : undefined"
+                    :tabindex="hasCitationPage(citation) ? 0 : undefined"
                     @click="jumpToCitation(citation)"
                     @keydown.enter.prevent="jumpToCitation(citation)"
                   >
                     <div class="citation-meta">
-                      <span>第 {{ citation.pageNumber ?? '-' }} 页</span>
-                      <span>片段 {{ (citation.chunkIndex ?? 0) + 1 }}</span>
+                      <span>#{{ citationIndex + 1 }}</span>
+                      <span>{{ citation.fileName || currentPdfName }}</span>
+                      <span v-if="citation.pageNumber != null">第 {{ citation.pageNumber }} 页</span>
+                      <span v-if="citation.chunkIndex != null">片段 {{ citation.chunkIndex }}</span>
                       <span v-if="citation.score != null">相似度 {{ formatScore(citation.score) }}</span>
                     </div>
-                    <div class="citation-snippet">{{ citation.snippet }}</div>
+                    <div class="citation-snippet">{{ citation.content }}</div>
                     <div class="citation-actions">
                       <button class="citation-action ghost" @click.stop="copyCitationSnippet(citation)">
                         复制引用片段
                       </button>
-                      <button class="citation-action primary" @click.stop="focusCitationPage(citation)">
+                      <button v-if="hasCitationPage(citation)" class="citation-action primary" @click.stop="focusCitationPage(citation)">
                         仅看本页问答
                       </button>
                     </div>
+                  </div>
+                  </template>
+                  <div v-else class="citation-empty">
+                    暂无引用来源，可能未检索到相关文档片段。
                   </div>
                 </div>
               </div>
@@ -167,7 +199,8 @@ import {
   DocumentTextIcon,
   PaperAirplaneIcon,
   ArrowUpTrayIcon,
-  PlusIcon
+  PlusIcon,
+  TrashIcon
 } from '@heroicons/vue/24/outline'
 import ChatMessage from '../components/ChatMessage.vue'
 import { chatAPI } from '../services/api'
@@ -178,9 +211,11 @@ const isDark = useDark()
 const router = useRouter()
 const messagesRef = ref(null)
 const inputRef = ref(null)
+const fileInputRef = ref(null)
 const userInput = ref('')
 const isStreaming = ref(false)
 const isUploading = ref(false)
+const isDeletingPdf = ref(false)
 const currentChatId = ref(null)
 const currentMessages = ref([])
 const chatHistory = ref([])
@@ -189,7 +224,6 @@ const isDragging = ref(false)
 const activeCitationPage = ref(1)
 const pageScopedCitation = ref(null)
 const messageListVersion = ref(0)
-const BASE_URL = 'http://localhost:8080'
 
 // 鑷姩璋冩暣杈撳叆妗嗛珮搴?
 const adjustTextareaHeight = () => {
@@ -208,23 +242,55 @@ const scrollToBottom = async () => {
   }
 }
 
+const getHistoryChatId = (item) => {
+  return String(item?.chatId || item?.conversationId || item?.id || '')
+}
+
+const getHistoryTitle = (item) => {
+  const chatId = getHistoryChatId(item)
+  return item?.fileName || item?.title || `PDF对话 ${String(chatId || '').slice(-6)}`
+}
+
 const formatScore = (score) => {
-  if (typeof score !== 'number') return '-'
-  return `${(score * 100).toFixed(1)}%`
+  const numericScore = Number(score)
+  if (!Number.isFinite(numericScore)) return '-'
+  return numericScore <= 1
+    ? `${(numericScore * 100).toFixed(1)}%`
+    : numericScore.toFixed(3)
+}
+
+const hasCitationPage = (citation) => {
+  const pageNumber = Number(citation?.pageNumber)
+  return Number.isFinite(pageNumber) && pageNumber > 0
+}
+
+const normalizeCitation = (citation = {}) => ({
+  fileName: citation.fileName || citation.metadata?.fileName || currentPdfName.value || '',
+  pageNumber: citation.pageNumber ?? citation.metadata?.pageNumber ?? citation.metadata?.page,
+  chunkIndex: citation.chunkIndex ?? citation.metadata?.chunkIndex,
+  content: citation.content || citation.snippet || '',
+  score: citation.score ?? citation.metadata?.score
+})
+
+const normalizeCitations = (detail = {}) => {
+  const references = Array.isArray(detail.references) ? detail.references : []
+  const citations = Array.isArray(detail.citations) ? detail.citations : []
+  const sourceList = references.length > 0 ? references : citations
+  return sourceList.map(normalizeCitation)
 }
 
 const jumpToCitation = (citation) => {
-  const pageNumber = Number(citation?.pageNumber)
-  if (Number.isFinite(pageNumber) && pageNumber > 0) {
+  if (hasCitationPage(citation)) {
+    const pageNumber = Number(citation.pageNumber)
     activeCitationPage.value = pageNumber
   }
 }
 
 const copyCitationSnippet = async (citation) => {
-  if (!citation?.snippet) return
+  if (!citation?.content) return
 
   try {
-    await navigator.clipboard.writeText(citation.snippet)
+    await navigator.clipboard.writeText(citation.content)
   } catch (error) {
     console.error('复制引用片段失败:', error)
   }
@@ -237,7 +303,7 @@ const focusCitationPage = (citation) => {
   activeCitationPage.value = pageNumber
   pageScopedCitation.value = {
     pageNumber,
-    snippet: citation.snippet || ''
+    snippet: citation.content || ''
   }
   inputRef.value?.focus()
 }
@@ -261,6 +327,7 @@ const cleanupResources = () => {
   currentChatId.value = null
   isDownloadingPdf.value = false
   isUploading.value = false
+  isDeletingPdf.value = false
   uploadingFileName.value = ''
   userInput.value = ''
   isStreaming.value = false
@@ -315,6 +382,7 @@ const startNewChat = () => {
 
 // 淇敼 loadChat 鏂规硶
 const loadChat = async (chatId) => {
+  chatId = String(chatId || '')
   if (!chatId) return
   
   cleanupResources()
@@ -331,8 +399,7 @@ const loadChat = async (chatId) => {
 
     // 浠庢湇鍔″櫒鑾峰彇 PDF
     isDownloadingPdf.value = true
-    const response = await fetch(`${BASE_URL}/ai/pdf/file/${chatId}`)
-    if (!response.ok) throw new Error('获取 PDF 失败')
+    const response = await chatAPI.getPdfFile(chatId)
     
     // 鑾峰彇鏂囦欢鍚?
     const contentDisposition = response.headers.get('content-disposition')
@@ -348,7 +415,7 @@ const loadChat = async (chatId) => {
     currentPdfName.value = filename
     activeCitationPage.value = 1
     pageScopedCitation.value = null
-    const chatIndex = chatHistory.value.findIndex(c => c.id === chatId)
+    const chatIndex = chatHistory.value.findIndex(c => getHistoryChatId(c) === chatId)
     if (chatIndex !== -1) {
       chatHistory.value[chatIndex].title = filename
     }
@@ -375,7 +442,7 @@ const loadChatHistory = async () => {
     const history = await chatAPI.getChatHistory('pdf')
     chatHistory.value = history || []
     if (history && history.length > 0) {
-      await loadChat(history[0].id)
+      await loadChat(getHistoryChatId(history[0]))
     }
   } catch (error) {
     console.error('鍔犺浇鑱婂ぉ鍘嗗彶澶辫触:', error)
@@ -384,12 +451,69 @@ const loadChatHistory = async () => {
 }
 
 // 澶勭悊鏂囦欢鎷栨斁
+const uploadPdfFile = async (file) => {
+  if (!file) return
+
+  if (file.type !== 'application/pdf') {
+    alert('请上传 PDF 文件')
+    return
+  }
+
+  if (currentPdfName.value) {
+    const confirmed = window.confirm('当前会话已有 PDF，重新上传会替换原知识库，是否继续？')
+    if (!confirmed) return
+  }
+
+  isUploading.value = true
+  uploadingFileName.value = file.name
+
+  try {
+    const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
+    const data = await chatAPI.uploadPdf(file, uploadChatId)
+    const uploadResult = data?.data || data || {}
+
+    currentChatId.value = uploadResult.chatId || uploadChatId
+    currentPdfName.value = uploadResult.fileName || file.name
+    pdfFile.value = file
+    activeCitationPage.value = 1
+    pageScopedCitation.value = null
+
+    const newChat = {
+      id: currentChatId.value,
+      title: `PDF对话: ${currentPdfName.value.slice(0, 20)}${currentPdfName.value.length > 20 ? '...' : ''}`
+    }
+    const chatIndex = chatHistory.value.findIndex(chat => chat.id === currentChatId.value)
+    if (chatIndex === -1) {
+      chatHistory.value = [newChat, ...chatHistory.value]
+    } else {
+      chatHistory.value[chatIndex] = newChat
+    }
+
+    currentMessages.value = []
+    messageListVersion.value += 1
+    currentMessages.value.push({
+      role: 'assistant',
+      content: `已上传 PDF 文件：${currentPdfName.value}。您可以开始提问了。`,
+      timestamp: new Date(),
+      isMarkdown: true
+    })
+  } catch (error) {
+    console.error('PDF 上传失败:', error)
+    alert('PDF 上传失败，请重试')
+  } finally {
+    isUploading.value = false
+    uploadingFileName.value = ''
+  }
+}
+
 const handleDrop = async (event) => {
   event.preventDefault()
   isDragging.value = false
   
   const files = event.dataTransfer.files
   if (files.length === 0) return
+  await uploadPdfFile(files[0])
+  return
   
   // 鑾峰彇绗竴涓枃浠?
   const file = files[0]
@@ -413,16 +537,7 @@ const handleDrop = async (event) => {
     const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
     
     // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
-    const response = await fetch(`${BASE_URL}/ai/pdf/upload/${uploadChatId}`, {
-      method: 'POST',
-      body: formData
-    })
-    
-    if (!response.ok) {
-      throw new Error(`上传失败: ${response.status}`)
-    }
-    
-    const data = await response.json()
+    const data = await chatAPI.uploadPdf(file, uploadChatId)
     
     // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
     currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
@@ -477,8 +592,7 @@ const handleDragLeave = (event) => {
 }
 
 const triggerFileInput = () => {
-  const fileInput = document.querySelector('.file-input')
-  fileInput.click()
+  fileInputRef.value?.click()
 }
 
 // 娣诲姞涓婁紶鏂囦欢鍚嶇姸鎬侊紙濡傛灉杩樻病鏈夌殑璇濓級
@@ -556,7 +670,8 @@ const sendMessage = async () => {
       currentMessages.value[assistantMessageIndex] = {
         ...currentMessages.value[assistantMessageIndex],
         content: detail?.answer || result,
-        citations: detail?.citations || []
+        citations: normalizeCitations(detail),
+        citationsLoaded: true
       }
     } catch (detailError) {
       console.error('加载引用来源失败:', detailError)
@@ -581,6 +696,9 @@ const sendMessage = async () => {
 const handleFileUpload = async (event) => {
   const files = event.target.files
   if (files.length === 0) return
+  await uploadPdfFile(files[0])
+  event.target.value = ''
+  return
   
   const file = files[0]
   
@@ -603,16 +721,7 @@ const handleFileUpload = async (event) => {
     const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
     
     // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
-    const response = await fetch(`${BASE_URL}/ai/pdf/upload/${uploadChatId}`, {
-      method: 'POST',
-      body: formData
-    })
-    
-    if (!response.ok) {
-      throw new Error(`上传失败: ${response.status}`)
-    }
-    
-    const data = await response.json()
+    const data = await chatAPI.uploadPdf(file, uploadChatId)
     
     // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
     currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
@@ -655,6 +764,38 @@ const handleFileUpload = async (event) => {
 }
 
 // 鐩戝惉娓呯悊浜嬩欢
+const clearMessageCitations = () => {
+  currentMessages.value = currentMessages.value.map(message => ({
+    ...message,
+    citations: [],
+    citationsLoaded: false
+  }))
+  messageListVersion.value += 1
+}
+
+const deleteCurrentPdf = async () => {
+  if (!currentChatId.value || !currentPdfName.value || isDeletingPdf.value) return
+
+  const confirmed = window.confirm('确认删除当前 PDF 知识库吗？删除后该会话将不再基于该文件回答。')
+  if (!confirmed) return
+
+  isDeletingPdf.value = true
+  try {
+    await chatAPI.deletePdfFile(currentChatId.value, currentPdfName.value)
+    currentPdfName.value = ''
+    pdfFile.value = null
+    activeCitationPage.value = 1
+    pageScopedCitation.value = null
+    clearMessageCitations()
+    alert('当前 PDF 知识库已删除')
+  } catch (error) {
+    console.error('删除当前 PDF 失败:', error)
+    alert('删除当前 PDF 失败，请稍后重试')
+  } finally {
+    isDeletingPdf.value = false
+  }
+}
+
 onMounted(() => {
   loadChatHistory()
   adjustTextareaHeight()
@@ -824,6 +965,10 @@ onUnmounted(() => {
     backdrop-filter: blur(10px);
     border-radius: 1rem;
     overflow: hidden;
+
+    .file-input-global {
+      display: none;
+    }
 
     .pdf-header {
       flex-shrink: 0;
@@ -1378,6 +1523,87 @@ onUnmounted(() => {
     flex-direction: column;
     background: #fff;
 
+    .current-pdf-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.9rem 1.25rem;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+      background: rgba(249, 250, 251, 0.96);
+    }
+
+    .current-pdf-name {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      color: #374151;
+      font-weight: 600;
+
+      .icon {
+        width: 1.15rem;
+        height: 1.15rem;
+        color: #7e22ce;
+        flex-shrink: 0;
+      }
+
+      span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    .current-pdf-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-shrink: 0;
+    }
+
+    .pdf-action-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      height: 2.1rem;
+      padding: 0 0.75rem;
+      border: 1px solid rgba(147, 51, 234, 0.16);
+      border-radius: 0.5rem;
+      background: #fff;
+      color: #6b21a8;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+
+      &:hover:not(:disabled) {
+        background: rgba(147, 51, 234, 0.08);
+        border-color: rgba(147, 51, 234, 0.28);
+      }
+
+      &:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      &.danger {
+        color: #b91c1c;
+        border-color: rgba(185, 28, 28, 0.16);
+
+        &:hover:not(:disabled) {
+          background: rgba(185, 28, 28, 0.08);
+          border-color: rgba(185, 28, 28, 0.28);
+        }
+      }
+
+      .icon {
+        width: 1rem;
+        height: 1rem;
+      }
+    }
+
     .messages {
       flex: 1;
       overflow-y: auto;
@@ -1412,12 +1638,16 @@ onUnmounted(() => {
       }
 
       .citation-item {
-        cursor: pointer;
+        cursor: default;
         border-radius: 0.7rem;
         padding: 0.15rem 0.2rem;
         transition: background-color 0.2s ease, transform 0.2s ease;
 
-        &:hover {
+        &.has-page {
+          cursor: pointer;
+        }
+
+        &.has-page:hover {
           background: rgba(147, 51, 234, 0.08);
           transform: translateY(-1px);
         }
@@ -1442,6 +1672,12 @@ onUnmounted(() => {
         line-height: 1.55;
         color: #374151;
         white-space: pre-wrap;
+      }
+
+      .citation-empty {
+        font-size: 0.9rem;
+        line-height: 1.55;
+        color: #6b7280;
       }
 
       .citation-actions {
@@ -1600,6 +1836,40 @@ onUnmounted(() => {
     .chat-view {
       background: #1a1a1a;
 
+      .current-pdf-bar {
+        background: rgba(17, 24, 39, 0.94);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+      }
+
+      .current-pdf-name {
+        color: #e5e7eb;
+
+        .icon {
+          color: #d8b4fe;
+        }
+      }
+
+      .pdf-action-button {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(216, 180, 254, 0.18);
+        color: #f3e8ff;
+
+        &:hover:not(:disabled) {
+          background: rgba(216, 180, 254, 0.1);
+          border-color: rgba(216, 180, 254, 0.3);
+        }
+
+        &.danger {
+          color: #fecaca;
+          border-color: rgba(248, 113, 113, 0.22);
+
+          &:hover:not(:disabled) {
+            background: rgba(248, 113, 113, 0.12);
+            border-color: rgba(248, 113, 113, 0.34);
+          }
+        }
+      }
+
       .messages {
         .citation-panel {
           background: rgba(147, 51, 234, 0.12);
@@ -1614,7 +1884,7 @@ onUnmounted(() => {
           border-top-color: rgba(216, 180, 254, 0.12);
         }
 
-        .citation-item:hover {
+        .citation-item.has-page:hover {
           background: rgba(216, 180, 254, 0.08);
         }
 
@@ -1624,6 +1894,10 @@ onUnmounted(() => {
 
         .citation-snippet {
           color: #e5e7eb;
+        }
+
+        .citation-empty {
+          color: #cbd5e1;
         }
 
         .citation-action {
