@@ -32,6 +32,7 @@ import DOMPurify from 'dompurify'
 import { UserCircleIcon, ComputerDesktopIcon, DocumentDuplicateIcon, CheckIcon } from '@heroicons/vue/24/outline'
 import hljs from 'highlight.js'
 import 'highlight.js/styles/github-dark.css'
+import { copyText } from '../utils/clipboard'
 
 const contentRef = ref(null)
 const copied = ref(false)
@@ -161,7 +162,7 @@ const setupCodeBlockCopyButtons = () => {
         e.stopPropagation();
         try {
           const code = codeElement.textContent || '';
-          await navigator.clipboard.writeText(code);
+          await copyText(code);
           
           // 显示成功消息
           if (successMessage) {
@@ -214,7 +215,7 @@ const copyContent = async () => {
       textToCopy = tempDiv.textContent || tempDiv.innerText || '';
     }
     
-    await navigator.clipboard.writeText(textToCopy);
+    await copyText(textToCopy);
     copied.value = true;
     
     // 3秒后重置复制状态

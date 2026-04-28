@@ -133,9 +133,14 @@ export const chatAPI = {
     }
   },
 
-  async sendPdfMessage(prompt, chatId) {
+  async sendPdfMessage(prompt, chatId, answerMode = 'interview') {
     try {
-      const response = await fetch(`${BASE_URL}/ai/pdf/chat?prompt=${encodeURIComponent(prompt)}&chatId=${chatId}`, {
+      const url = new URL(`${BASE_URL}/ai/pdf/chat`)
+      url.searchParams.set('prompt', prompt)
+      url.searchParams.set('chatId', chatId)
+      url.searchParams.set('answerMode', answerMode)
+
+      const response = await fetch(url, {
         method: 'GET',
         signal: AbortSignal.timeout(30000)
       })
@@ -151,9 +156,14 @@ export const chatAPI = {
     }
   },
 
-  async getPdfChatDetail(prompt, chatId) {
+  async getPdfChatDetail(prompt, chatId, answerMode = 'interview') {
     try {
-      const response = await fetch(`${BASE_URL}/ai/pdf/chat/detail?prompt=${encodeURIComponent(prompt)}&chatId=${chatId}`, {
+      const url = new URL(`${BASE_URL}/ai/pdf/chat/detail`)
+      url.searchParams.set('prompt', prompt)
+      url.searchParams.set('chatId', chatId)
+      url.searchParams.set('answerMode', answerMode)
+
+      const response = await fetch(url, {
         method: 'GET'
       })
 
@@ -203,6 +213,92 @@ export const chatAPI = {
       })
 
       return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async uploadDocument(file, chatId) {
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const response = await fetch(`${BASE_URL}/ai/document/upload/${chatId}`, {
+        method: 'POST',
+        body: formData
+      })
+
+      return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async sendDocumentMessage(prompt, chatId, answerMode = 'interview') {
+    try {
+      const url = new URL(`${BASE_URL}/ai/document/chat`)
+      url.searchParams.set('prompt', prompt)
+      url.searchParams.set('chatId', chatId)
+      url.searchParams.set('answerMode', answerMode)
+
+      const response = await fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(30000)
+      })
+
+      if (!response.ok) {
+        throw new Error(`API error: ${response.status}`)
+      }
+
+      return response.body.getReader()
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async getDocumentChatDetail(prompt, chatId, answerMode = 'interview') {
+    try {
+      const url = new URL(`${BASE_URL}/ai/document/chat/detail`)
+      url.searchParams.set('prompt', prompt)
+      url.searchParams.set('chatId', chatId)
+      url.searchParams.set('answerMode', answerMode)
+
+      const response = await fetch(url, {
+        method: 'GET'
+      })
+
+      return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async deleteDocumentFile(chatId, fileName) {
+    try {
+      const response = await fetch(`${BASE_URL}/ai/document/${chatId}/file?fileName=${encodeURIComponent(fileName)}`, {
+        method: 'DELETE'
+      })
+
+      return await unwrapResult(response)
+    } catch (error) {
+      console.error('API Error:', error)
+      throw error
+    }
+  },
+
+  async getDocumentFile(chatId) {
+    try {
+      const response = await fetch(`${BASE_URL}/ai/document/file/${chatId}`)
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+
+      return response
     } catch (error) {
       console.error('API Error:', error)
       throw error

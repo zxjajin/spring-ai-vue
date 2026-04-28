@@ -1,12 +1,11 @@
 <template>
-  <div class="chat-pdf" :class="{ 'dark': isDark }">
+  <div class="chat-pdf" :class="{ dark: isDark }">
     <div class="chat-container">
-      <!-- 宸︿晶杈规爮 -->
-      <div class="sidebar">
+      <aside class="sidebar">
         <div class="sidebar-header">
-          <a href="#" class="logo-link" @click="handleLogoClick">
+          <a href="#" class="logo-link" @click.prevent="handleLogoClick">
             <DocumentTextIcon class="logo" />
-            <h1 class="title">ChatPDF</h1>
+            <h1 class="title">ChatDocument</h1>
           </a>
         </div>
 
@@ -15,226 +14,364 @@
             <span>历史记录</span>
             <button class="new-chat-btn" @click="startNewChat">
               <PlusIcon class="icon" />
-              新聊天
+              新会话
             </button>
           </div>
-          <div 
-            v-for="chat in chatHistory" 
+          <div
+            v-for="chat in chatHistory"
             :key="getHistoryChatId(chat)"
             class="history-item"
-            :class="{ 'active': currentChatId === getHistoryChatId(chat) }"
+            :class="{ active: currentChatId === getHistoryChatId(chat) }"
             @click="loadChat(getHistoryChatId(chat))"
           >
             <DocumentTextIcon class="icon" />
             <span class="title">{{ getHistoryTitle(chat) }}</span>
           </div>
         </div>
-      </div>
-      
-      <!-- 涓昏鍐呭鍖哄煙 -->
-      <div class="chat-main">
+      </aside>
+
+      <main class="chat-main">
         <input
           ref="fileInputRef"
           type="file"
-          accept=".pdf"
-          @change="handleFileUpload"
+          accept=".pdf,.md,.markdown,.docx"
           :disabled="isUploading"
           class="file-input-global"
+          @change="handleFileUpload"
         >
-        <!-- 鏈笂浼犳枃浠舵椂鏄剧ず涓婁紶鐣岄潰 -->
-        <div v-show="!currentPdfName" class="upload-welcome">
-          <h1 class="main-title">
-            与任意 <span class="highlight">PDF</span> 对话
-          </h1>
-          <div 
+
+        <section v-if="!currentDocument.fileName" class="upload-welcome">
+          <h1 class="main-title">文档知识库问答</h1>
+          <div
             class="drop-zone"
+            :class="{ dragging: isDragging, uploading: isUploading }"
             @dragover.prevent="handleDragOver"
             @dragleave.prevent="handleDragLeave"
             @drop.prevent="handleDrop"
-            :class="{ 
-              'dragging': isDragging,
-              'uploading': isUploading 
-            }"
           >
             <div class="upload-content">
-              <!-- 娣诲姞涓婁紶鐘舵€佹樉绀?-->
               <div v-if="isUploading" class="upload-status">
                 <div class="spinner"></div>
                 <div class="upload-progress">
-                  <p class="status-text">正在上传文件...</p>
+                  <p class="status-text">正在上传文档...</p>
                   <p class="filename">{{ uploadingFileName }}</p>
                 </div>
               </div>
               <template v-else>
                 <DocumentArrowUpIcon class="upload-icon" />
-                <p class="upload-text">点击上传，或将 PDF 拖拽到此处</p>
-                <input 
-                  type="file"
-                  accept=".pdf"
-                  @change="handleFileUpload"
-                  :disabled="isUploading"
-                  class="file-input"
-                >
-                <button 
-                  class="upload-button"
-                  :class="{ 'uploading': isUploading }"
-                  @click="triggerFileInput"
-                >
+                <p class="upload-text">点击上传，或将 PDF、Markdown、DOCX 拖拽到此处</p>
+                <button class="upload-button" @click="triggerFileInput">
                   <ArrowUpTrayIcon class="icon" />
-                  上传 PDF
+                  上传文档
                 </button>
+                <p class="support-text">支持 .pdf / .md / .markdown / .docx</p>
               </template>
             </div>
           </div>
-        </div>
+        </section>
 
-        <!-- 宸蹭笂浼犳枃浠舵椂鏄剧ず鍒嗘爮鐣岄潰 -->
-        <div v-show="!!currentPdfName" :key="`split-${currentChatId || 'empty'}-${messageListVersion}`" class="split-view">
-          <!-- PDF 棰勮缁勪欢 -->
-          <PDFViewer 
-            :file="pdfFile"
-            :fileName="currentPdfName"
-            :activePage="activeCitationPage"
+        <section v-else class="split-view">
+          <PDFViewer
+            v-if="currentDocument.fileType === 'pdf'"
+            :file="documentFile"
+            :file-name="currentDocument.fileName"
+            :active-page="activeCitationPage"
+          />
+          <MarkdownViewer
+            v-else-if="currentDocument.fileType === 'markdown'"
+            :file-name="currentDocument.fileName"
+            :raw-text="documentText"
+            :active-target="activeReference"
+            @copy-document="copyCurrentDocument"
+          />
+          <DocxViewer
+            v-else-if="currentDocument.fileType === 'docx'"
+            :file="documentFile"
+            :file-name="currentDocument.fileName"
+            :active-target="activeReference"
+            @text-ready="documentText = $event"
+            @copy-document="copyCurrentDocument"
           />
 
-          <!-- 鑱婂ぉ鍖哄煙 -->
           <div class="chat-view">
-            <div class="current-pdf-bar">
-              <div class="current-pdf-name">
+            <div class="current-document-bar">
+              <div class="current-document-name">
                 <DocumentTextIcon class="icon" />
-                <span>当前 PDF：{{ currentPdfName }}</span>
+                <span>{{ currentDocument.fileName }}</span>
+                <strong>{{ displayFileType }}</strong>
               </div>
-              <div class="current-pdf-actions">
-                <button class="pdf-action-button" :disabled="isUploading || isDeletingPdf" @click="triggerFileInput">
+              <div class="current-document-actions">
+                <button class="doc-action-button" :disabled="!canCopyDocument" @click="copyCurrentDocument">
+                  <DocumentDuplicateIcon class="icon" />
+                  复制文档内容
+                </button>
+                <button class="doc-action-button" :disabled="isUploading || isDeletingDocument" @click="triggerFileInput">
                   <ArrowUpTrayIcon class="icon" />
                   重新上传
                 </button>
-                <button class="pdf-action-button danger" :disabled="isUploading || isDeletingPdf" @click="deleteCurrentPdf">
+                <button class="doc-action-button danger" :disabled="isUploading || isDeletingDocument" @click="deleteCurrentDocument">
                   <TrashIcon class="icon" />
-                  删除当前 PDF
+                  删除
                 </button>
               </div>
             </div>
-            <div class="messages" ref="messagesRef">
+
+            <div ref="messagesRef" class="messages">
               <div
                 v-for="(message, index) in currentMessages"
                 :key="`${messageListVersion}-${index}-${message.role}`"
                 class="message-block"
               >
-                <ChatMessage
-                  :message="message"
-                  :is-stream="isStreaming && index === currentMessages.length - 1"
+                <ChatMessage :message="message" :is-stream="isStreaming && index === currentMessages.length - 1" />
+                <ReferenceList
+                  v-if="message.citationsLoaded"
+                  :items="message.citations || []"
+                  :selected-key="selectedReferenceKey"
+                  @select="selectReference"
+                  @copy="copyCitationSnippet"
+                  @scope-page="focusCitationPage"
                 />
-                <div v-if="message.citationsLoaded" class="citation-panel">
-                  <div class="citation-header">引用来源</div>
-                  <template v-if="message.citations?.length">
-                  <div
-                    v-for="(citation, citationIndex) in message.citations"
-                    :key="`${index}-${citationIndex}`"
-                    class="citation-item"
-                    :class="{ 'has-page': hasCitationPage(citation) }"
-                    :role="hasCitationPage(citation) ? 'button' : undefined"
-                    :tabindex="hasCitationPage(citation) ? 0 : undefined"
-                    @click="jumpToCitation(citation)"
-                    @keydown.enter.prevent="jumpToCitation(citation)"
-                  >
-                    <div class="citation-meta">
-                      <span>#{{ citationIndex + 1 }}</span>
-                      <span>{{ citation.fileName || currentPdfName }}</span>
-                      <span v-if="citation.pageNumber != null">第 {{ citation.pageNumber }} 页</span>
-                      <span v-if="citation.chunkIndex != null">片段 {{ citation.chunkIndex }}</span>
-                      <span v-if="citation.score != null">相似度 {{ formatScore(citation.score) }}</span>
-                    </div>
-                    <div class="citation-snippet">{{ citation.content }}</div>
-                    <div class="citation-actions">
-                      <button class="citation-action ghost" @click.stop="copyCitationSnippet(citation)">
-                        复制引用片段
-                      </button>
-                      <button v-if="hasCitationPage(citation)" class="citation-action primary" @click.stop="focusCitationPage(citation)">
-                        仅看本页问答
-                      </button>
-                    </div>
-                  </div>
-                  </template>
-                  <div v-else class="citation-empty">
-                    暂无引用来源，可能未检索到相关文档片段。
-                  </div>
-                </div>
               </div>
             </div>
-            
+
             <div class="input-area">
               <div v-if="pageScopedCitation" class="page-scope-banner">
                 <span>接下来仅基于第 {{ pageScopedCitation.pageNumber }} 页回答</span>
                 <button class="clear-scope-button" @click="clearPageScope">取消</button>
               </div>
+              <div class="answer-mode-control">
+                <label for="answer-mode">回答模式</label>
+                <select id="answer-mode" v-model="answerMode" :disabled="isStreaming || isUploading || isDeletingDocument">
+                  <option v-for="mode in answerModeOptions" :key="mode.value" :value="mode.value">
+                    {{ mode.label }}
+                  </option>
+                </select>
+                <span>{{ currentAnswerModeDescription }}</span>
+              </div>
               <textarea
-                v-model="userInput"
-                @input="adjustTextareaHeight"
-                @keydown.enter.prevent="sendMessage()"
-                placeholder="请输入您的问题..."
-                rows="1"
                 ref="inputRef"
+                v-model="userInput"
+                rows="1"
+                placeholder="请输入您的问题..."
+                :disabled="isStreaming || isUploading || isDeletingDocument"
+                @input="adjustTextareaHeight"
+                @keydown.enter.prevent="sendMessage"
               ></textarea>
-              <button 
-                class="send-button" 
-                @click="sendMessage()"
-                :disabled="isStreaming || !userInput.trim()"
-              >
+              <button class="send-button" :disabled="isStreaming || isUploading || isDeletingDocument || !currentDocument.fileName || !userInput.trim()" @click="sendMessage">
                 <PaperAirplaneIcon class="icon" />
               </button>
             </div>
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, watch, onUnmounted } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useDark } from '@vueuse/core'
-import { 
+import {
+  ArrowUpTrayIcon,
   DocumentArrowUpIcon,
+  DocumentDuplicateIcon,
   DocumentTextIcon,
   PaperAirplaneIcon,
-  ArrowUpTrayIcon,
   PlusIcon,
   TrashIcon
 } from '@heroicons/vue/24/outline'
-import ChatMessage from '../components/ChatMessage.vue'
-import { chatAPI } from '../services/api'
 import { useRouter } from 'vue-router'
+import ChatMessage from '../components/ChatMessage.vue'
+import DocxViewer from '../components/DocxViewer.vue'
+import MarkdownViewer from '../components/MarkdownViewer.vue'
 import PDFViewer from '../components/PDFViewer.vue'
+import ReferenceList from '../components/ReferenceList.vue'
+import { chatAPI } from '../services/api'
+import { copyText } from '../utils/clipboard'
 
 const isDark = useDark()
 const router = useRouter()
-const messagesRef = ref(null)
-const inputRef = ref(null)
 const fileInputRef = ref(null)
+const inputRef = ref(null)
+const messagesRef = ref(null)
 const userInput = ref('')
 const isStreaming = ref(false)
 const isUploading = ref(false)
-const isDeletingPdf = ref(false)
-const currentChatId = ref(null)
-const currentMessages = ref([])
-const chatHistory = ref([])
-const currentPdfName = ref('')
+const isDeletingDocument = ref(false)
 const isDragging = ref(false)
-const activeCitationPage = ref(1)
-const pageScopedCitation = ref(null)
+const uploadingFileName = ref('')
+const currentChatId = ref(null)
+const chatHistory = ref([])
+const currentMessages = ref([])
 const messageListVersion = ref(0)
+const documentFile = ref(null)
+const documentText = ref('')
+const activeCitationPage = ref(1)
+const activeReference = ref(null)
+const selectedReferenceKey = ref('')
+const pageScopedCitation = ref(null)
+const currentDocument = ref({
+  fileName: '',
+  fileType: ''
+})
 
-// 鑷姩璋冩暣杈撳叆妗嗛珮搴?
-const adjustTextareaHeight = () => {
-  const textarea = inputRef.value
-  if (textarea) {
-    textarea.style.height = 'auto'
-    textarea.style.height = textarea.scrollHeight + 'px'
+const supportedExtensions = ['pdf', 'md', 'markdown', 'docx']
+const answerMode = ref('interview')
+const answerModeOptions = [
+  {
+    label: '面试模式',
+    value: 'interview',
+    description: '保留资料原文风格，整理成适合面试口述的回答'
+  },
+  {
+    label: '严格模式',
+    value: 'strict',
+    description: '只根据资料回答，不做额外补充'
+  },
+  {
+    label: '解释模式',
+    value: 'explain',
+    description: '在资料依据上补充通用工程解释'
+  }
+]
+
+const currentAnswerModeDescription = computed(() => (
+  answerModeOptions.find(mode => mode.value === answerMode.value)?.description || ''
+))
+
+const displayFileType = computed(() => {
+  const map = {
+    pdf: 'PDF',
+    markdown: 'Markdown',
+    docx: 'DOCX'
+  }
+  return map[currentDocument.value.fileType] || 'Document'
+})
+
+const canCopyDocument = computed(() => {
+  if (currentDocument.value.fileType === 'pdf') return true
+  return Boolean(documentText.value)
+})
+
+const getHistoryChatId = (item) => String(item?.chatId || item?.conversationId || item?.id || '')
+
+const getHistoryTitle = (item) => {
+  const chatId = getHistoryChatId(item)
+  return item?.fileName || item?.title || `文档问答 ${String(chatId || '').slice(-6)}`
+}
+
+const getFileExtension = (fileName = '') => String(fileName).split('.').pop()?.toLowerCase() || ''
+
+const getFileType = (file) => {
+  const ext = getFileExtension(file?.name)
+  if (ext === 'pdf') return 'pdf'
+  if (ext === 'md' || ext === 'markdown') return 'markdown'
+  if (ext === 'docx') return 'docx'
+  return ''
+}
+
+const getFileTypeFromName = (fileName) => getFileType({ name: fileName })
+
+const normalizeDocumentType = (value, fallback = '') => {
+  const type = String(value || fallback || '').toLowerCase()
+  if (type === 'pdf') return 'pdf'
+  if (type === 'md' || type === 'markdown') return 'markdown'
+  if (type === 'doc' || type === 'docx') return 'docx'
+  return fallback
+}
+
+const readTextFile = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(String(reader.result || ''))
+  reader.onerror = () => reject(reader.error)
+  reader.readAsText(file, 'utf-8')
+})
+
+const getFilenameFromResponse = (response, fallback = 'document.pdf') => {
+  const headerFileName = response.headers.get('x-file-name')
+  if (headerFileName) return decodeURIComponent(headerFileName)
+
+  const disposition = response.headers.get('content-disposition') || ''
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (utf8Match?.[1]) return decodeURIComponent(utf8Match[1])
+  const normalMatch = disposition.match(/filename=["']?([^"';]+)["']?/i)
+  if (normalMatch?.[1]) return decodeURIComponent(normalMatch[1])
+  return fallback
+}
+
+const getFileTypeFromResponse = (response, fileName) => {
+  const headerType = response.headers.get('x-file-type')
+  const normalizedHeaderType = normalizeDocumentType(headerType, '')
+  if (normalizedHeaderType) return normalizedHeaderType
+
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('pdf')) return 'pdf'
+  if (contentType.includes('markdown') || contentType.includes('text/plain')) return 'markdown'
+  if (contentType.includes('wordprocessingml')) return 'docx'
+
+  return getFileTypeFromName(fileName) || 'pdf'
+}
+
+const normalizeUserHistoryContent = (content) => {
+  const value = String(content || '')
+  if (!value) return value
+
+  if (value.includes('用户原始问题：')) {
+    return value
+      .split('用户原始问题：')[1]
+      .split('检索到的资料片段：')[0]
+      .trim()
+  }
+
+  const dirtyKeywords = ['检索到的资料片段：', '回答原则：', '片段 1']
+  if (dirtyKeywords.some(keyword => value.includes(keyword))) {
+    return value.split(/\n(?=检索到的资料片段：|回答原则：|片段 1)/)[0].trim()
+  }
+
+  return value
+}
+
+const normalizeCitationText = (value) => String(value || '')
+  .replace(/[ \t\r\f\v]+/g, ' ')
+  .replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim()
+
+const normalizeCitation = (citation = {}) => {
+  const metadata = citation.metadata || {}
+  return {
+    ...metadata,
+    ...citation,
+    fileName: citation.fileName || metadata.fileName || currentDocument.value.fileName,
+    fileType: citation.fileType || metadata.fileType || currentDocument.value.fileType,
+    pageNumber: citation.pageNumber ?? metadata.pageNumber ?? metadata.page,
+    questionTitle: citation.questionTitle || metadata.questionTitle || '',
+    sectionTitle: citation.sectionTitle || metadata.sectionTitle || '',
+    headingPath: citation.headingPath || metadata.headingPath || '',
+    paragraphIndex: citation.paragraphIndex ?? metadata.paragraphIndex,
+    chunkIndex: citation.chunkIndex ?? metadata.chunkIndex,
+    score: citation.score ?? metadata.score,
+    sourceLabel: citation.sourceLabel || metadata.sourceLabel || '',
+    content: normalizeCitationText(citation.content || citation.snippet || metadata.content || metadata.snippet || '')
   }
 }
 
-// 婊氬姩鍒板簳閮?
+const normalizeCitations = (detail = {}) => {
+  const references = Array.isArray(detail.references) ? detail.references : []
+  const citations = Array.isArray(detail.citations) ? detail.citations : []
+  return (references.length ? references : citations).map(normalizeCitation)
+}
+
+const notifySuccess = (message) => window.alert(message)
+const notifyError = (message) => window.alert(message)
+
+const adjustTextareaHeight = () => {
+  const textarea = inputRef.value
+  if (!textarea) return
+  textarea.style.height = 'auto'
+  textarea.style.height = `${textarea.scrollHeight}px`
+}
+
 const scrollToBottom = async () => {
   await nextTick()
   if (messagesRef.value) {
@@ -242,64 +379,222 @@ const scrollToBottom = async () => {
   }
 }
 
-const getHistoryChatId = (item) => {
-  return String(item?.chatId || item?.conversationId || item?.id || '')
+const resetDocumentState = () => {
+  documentFile.value = null
+  documentText.value = ''
+  currentDocument.value = { fileName: '', fileType: '' }
+  activeCitationPage.value = 1
+  activeReference.value = null
+  selectedReferenceKey.value = ''
+  pageScopedCitation.value = null
 }
 
-const getHistoryTitle = (item) => {
-  const chatId = getHistoryChatId(item)
-  return item?.fileName || item?.title || `PDF对话 ${String(chatId || '').slice(-6)}`
+const cleanupResources = () => {
+  messageListVersion.value += 1
+  currentMessages.value = []
+  currentChatId.value = null
+  userInput.value = ''
+  isStreaming.value = false
+  isUploading.value = false
+  isDeletingDocument.value = false
+  uploadingFileName.value = ''
+  resetDocumentState()
+  if (inputRef.value) inputRef.value.style.height = 'auto'
 }
 
-const formatScore = (score) => {
-  const numericScore = Number(score)
-  if (!Number.isFinite(numericScore)) return '-'
-  return numericScore <= 1
-    ? `${(numericScore * 100).toFixed(1)}%`
-    : numericScore.toFixed(3)
+const handleLogoClick = () => {
+  cleanupResources()
+  router.push('/')
 }
 
-const hasCitationPage = (citation) => {
-  const pageNumber = Number(citation?.pageNumber)
-  return Number.isFinite(pageNumber) && pageNumber > 0
+const startNewChat = () => {
+  cleanupResources()
 }
 
-const normalizeCitation = (citation = {}) => ({
-  fileName: citation.fileName || citation.metadata?.fileName || currentPdfName.value || '',
-  pageNumber: citation.pageNumber ?? citation.metadata?.pageNumber ?? citation.metadata?.page,
-  chunkIndex: citation.chunkIndex ?? citation.metadata?.chunkIndex,
-  content: citation.content || citation.snippet || '',
-  score: citation.score ?? citation.metadata?.score
-})
-
-const normalizeCitations = (detail = {}) => {
-  const references = Array.isArray(detail.references) ? detail.references : []
-  const citations = Array.isArray(detail.citations) ? detail.citations : []
-  const sourceList = references.length > 0 ? references : citations
-  return sourceList.map(normalizeCitation)
+const clearMessageCitations = () => {
+  currentMessages.value = currentMessages.value.map(message => ({
+    ...message,
+    citations: [],
+    citationsLoaded: false
+  }))
+  messageListVersion.value += 1
 }
 
-const jumpToCitation = (citation) => {
-  if (hasCitationPage(citation)) {
-    const pageNumber = Number(citation.pageNumber)
-    activeCitationPage.value = pageNumber
+const addOrUpdateHistory = () => {
+  const id = currentChatId.value
+  if (!id) return
+  const title = `${displayFileType.value}: ${currentDocument.value.fileName}`
+  const next = { id, chatId: id, title, fileName: currentDocument.value.fileName }
+  const index = chatHistory.value.findIndex(item => getHistoryChatId(item) === id)
+  if (index === -1) {
+    chatHistory.value = [next, ...chatHistory.value]
+  } else {
+    chatHistory.value[index] = { ...chatHistory.value[index], ...next }
   }
 }
 
-const copyCitationSnippet = async (citation) => {
-  if (!citation?.content) return
+const loadFileFromResponse = async (response) => {
+  const fileName = getFilenameFromResponse(response)
+  const fileType = getFileTypeFromResponse(response, fileName)
+  const blob = await response.blob()
+  const file = new File([blob], fileName, { type: blob.type })
+  documentFile.value = file
+  currentDocument.value = { fileName, fileType }
+  documentText.value = fileType === 'markdown' ? await blob.text() : ''
+  activeCitationPage.value = 1
+}
+
+const loadChatFile = async (chatId) => {
+  try {
+    const response = await chatAPI.getDocumentFile(chatId)
+    await loadFileFromResponse(response)
+  } catch (documentError) {
+    console.warn('通用 document 文件恢复失败，尝试旧 PDF 接口:', documentError)
+    try {
+      const response = await chatAPI.getPdfFile(chatId)
+      await loadFileFromResponse(response)
+    } catch (pdfError) {
+      console.error('文档预览恢复失败:', pdfError)
+      resetDocumentState()
+      notifyError('文档预览恢复失败，可重新上传文件。')
+    }
+  }
+}
+
+const loadChat = async (chatId) => {
+  const id = String(chatId || '')
+  if (!id) return
+
+  cleanupResources()
+  currentChatId.value = id
 
   try {
-    await navigator.clipboard.writeText(citation.content)
+    const messages = await chatAPI.getChatMessages(id, 'pdf')
+    currentMessages.value = (messages || []).map(message => ({
+      ...message,
+      content: message.role === 'user'
+        ? normalizeUserHistoryContent(message.content)
+        : message.content,
+      isMarkdown: message.role === 'assistant'
+    }))
   } catch (error) {
-    console.error('复制引用片段失败:', error)
+    console.error('加载会话失败:', error)
+    currentMessages.value.push({
+      role: 'assistant',
+      content: '加载文档会话失败，请稍后重试。',
+      timestamp: new Date(),
+      isMarkdown: true
+    })
+  }
+
+  await loadChatFile(id)
+}
+
+const loadChatHistory = async () => {
+  try {
+    const history = await chatAPI.getChatHistory('pdf')
+    chatHistory.value = history || []
+    if (chatHistory.value.length) {
+      await loadChat(getHistoryChatId(chatHistory.value[0]))
+    }
+  } catch (error) {
+    console.error('加载历史记录失败:', error)
+    chatHistory.value = []
+  }
+}
+
+const uploadDocumentFile = async (file) => {
+  if (!file) return
+
+  const fileType = getFileType(file)
+  if (!fileType || !supportedExtensions.includes(getFileExtension(file.name))) {
+    notifyError('暂不支持该文件类型，目前仅支持 PDF、Markdown、DOCX。')
+    return
+  }
+
+  if (currentDocument.value.fileName) {
+    const confirmed = window.confirm('当前会话已有文档，重新上传会替换原知识库，是否继续？')
+    if (!confirmed) return
+  }
+
+  isUploading.value = true
+  uploadingFileName.value = file.name
+
+  try {
+    const uploadChatId = currentChatId.value || `document_${Date.now()}`
+    let data
+    try {
+      data = await chatAPI.uploadDocument(file, uploadChatId)
+    } catch (documentError) {
+      if (fileType !== 'pdf') throw documentError
+      console.warn('通用 document 上传失败，PDF 回退旧接口:', documentError)
+      data = await chatAPI.uploadPdf(file, uploadChatId)
+    }
+
+    const uploadResult = data?.data || data || {}
+    currentChatId.value = uploadResult.chatId || uploadChatId
+    currentDocument.value = {
+      fileName: uploadResult.fileName || file.name,
+      fileType: normalizeDocumentType(uploadResult.fileType, fileType)
+    }
+    documentFile.value = file
+    documentText.value = fileType === 'markdown' ? await readTextFile(file) : ''
+    activeCitationPage.value = 1
+    activeReference.value = null
+    selectedReferenceKey.value = ''
+    pageScopedCitation.value = null
+    currentMessages.value = [{
+      role: 'assistant',
+      content: `已上传 ${displayFileType.value} 文档：${currentDocument.value.fileName}。您可以开始提问了。`,
+      timestamp: new Date(),
+      isMarkdown: true
+    }]
+    messageListVersion.value += 1
+    addOrUpdateHistory()
+  } catch (error) {
+    console.error('文档上传失败:', error)
+    notifyError('文档上传失败，请重试。')
+  } finally {
+    isUploading.value = false
+    uploadingFileName.value = ''
+  }
+}
+
+const handleFileUpload = async (event) => {
+  const file = event.target.files?.[0]
+  await uploadDocumentFile(file)
+  event.target.value = ''
+}
+
+const handleDrop = async (event) => {
+  isDragging.value = false
+  await uploadDocumentFile(event.dataTransfer.files?.[0])
+}
+
+const handleDragOver = () => {
+  isDragging.value = true
+}
+
+const handleDragLeave = () => {
+  isDragging.value = false
+}
+
+const triggerFileInput = () => {
+  fileInputRef.value?.click()
+}
+
+const selectReference = (citation, key) => {
+  selectedReferenceKey.value = key
+  activeReference.value = citation
+  const pageNumber = Number(citation?.pageNumber)
+  if (Number.isFinite(pageNumber) && pageNumber > 0) {
+    activeCitationPage.value = pageNumber
   }
 }
 
 const focusCitationPage = (citation) => {
   const pageNumber = Number(citation?.pageNumber)
   if (!Number.isFinite(pageNumber) || pageNumber <= 0) return
-
   activeCitationPage.value = pageNumber
   pageScopedCitation.value = {
     pageNumber,
@@ -312,321 +607,63 @@ const clearPageScope = () => {
   pageScopedCitation.value = null
 }
 
-// 娣诲姞涓嬭浇鐘舵€?
-const isDownloadingPdf = ref(false)
-
-// 娣诲姞 pdfFile ref
-const pdfFile = ref(null)
-
-// 淇敼璧勬簮娓呯悊鍑芥暟
-const cleanupResources = () => {
-  messageListVersion.value += 1
-  currentPdfName.value = ''
-  currentMessages.value = []
-  pdfFile.value = null
-  currentChatId.value = null
-  isDownloadingPdf.value = false
-  isUploading.value = false
-  isDeletingPdf.value = false
-  uploadingFileName.value = ''
-  userInput.value = ''
-  isStreaming.value = false
-  activeCitationPage.value = 1
-  pageScopedCitation.value = null
-  
-  // 閲嶇疆杈撳叆妗嗛珮搴?
-  if (inputRef.value) {
-    inputRef.value.style.height = 'auto'
-  }
-}
-
-// 淇敼 logo 鐐瑰嚮澶勭悊
-const handleLogoClick = (event) => {
-  event.preventDefault()
-  cleanupResources()
-  router.push('/')
-}
-
-// 淇敼 startNewChat 鏂规硶
-const startNewChat = () => {
+const copyCitationSnippet = async (citation) => {
   try {
-    // 娓呯悊鎵€鏈夌姸鎬?
-    cleanupResources()
-    
-    // 閲嶇疆鏂囦欢鐩稿叧鐘舵€?
-    pdfFile.value = null
-    currentPdfName.value = ''
-    currentChatId.value = null
-    
-    // 閲嶇疆娑堟伅
-    currentMessages.value = []
-    
-    // 閲嶇疆涓婁紶鐘舵€?
-    isUploading.value = false
-    uploadingFileName.value = ''
-    
-    // 閲嶇疆杈撳叆
-    userInput.value = ''
-    if (inputRef.value) {
-      inputRef.value.style.height = 'auto'
-    }
-    
-    // 閲嶇疆婊氬姩浣嶇疆
-    if (messagesRef.value) {
-      messagesRef.value.scrollTop = 0
-    }
+    await copyText(citation?.content || citation?.snippet || '')
+    notifySuccess('引用片段已复制')
   } catch (error) {
-    console.error('寮€濮嬫柊瀵硅瘽澶辫触:', error)
+    console.error('复制引用失败:', error)
+    notifyError('复制引用失败')
   }
 }
 
-// 淇敼 loadChat 鏂规硶
-const loadChat = async (chatId) => {
-  chatId = String(chatId || '')
-  if (!chatId) return
-  
-  cleanupResources()
-  currentChatId.value = chatId
-  
-  try {
-    // 鍔犺浇娑堟伅鍘嗗彶
-    const messages = await chatAPI.getChatMessages(chatId, 'pdf')
-    messageListVersion.value += 1
-    currentMessages.value = messages.map(msg => ({
-      ...msg,
-      isMarkdown: msg.role === 'assistant'
-    }))
-
-    // 浠庢湇鍔″櫒鑾峰彇 PDF
-    isDownloadingPdf.value = true
-    const response = await chatAPI.getPdfFile(chatId)
-    
-    // 鑾峰彇鏂囦欢鍚?
-    const contentDisposition = response.headers.get('content-disposition')
-    let filename = 'document.pdf'
-    if (contentDisposition) {
-      const matches = contentDisposition.match(/filename=["']?([^"']+)["']?/)
-      if (matches && matches[1]) {
-        filename = decodeURIComponent(matches[1])
-      }
-    }
-    
-    // 鏇存柊褰撳墠鏂囦欢鍚嶅拰鍘嗗彶璁板綍涓殑鏍囬
-    currentPdfName.value = filename
-    activeCitationPage.value = 1
-    pageScopedCitation.value = null
-    const chatIndex = chatHistory.value.findIndex(c => getHistoryChatId(c) === chatId)
-    if (chatIndex !== -1) {
-      chatHistory.value[chatIndex].title = filename
-    }
-    
-    const blob = await response.blob()
-    pdfFile.value = new File([blob], filename, { type: 'application/pdf' })
-  } catch (error) {
-    console.error('鍔犺浇澶辫触:', error)
-    const errorMessage = {
-      role: 'assistant',
-      content: '加载失败，请重试。',
-      timestamp: new Date(),
-      isMarkdown: true
-    }
-    currentMessages.value.push(errorMessage)
-  } finally {
-    isDownloadingPdf.value = false
-  }
-}
-
-// 鍔犺浇鑱婂ぉ鍘嗗彶
-const loadChatHistory = async () => {
-  try {
-    const history = await chatAPI.getChatHistory('pdf')
-    chatHistory.value = history || []
-    if (history && history.length > 0) {
-      await loadChat(getHistoryChatId(history[0]))
-    }
-  } catch (error) {
-    console.error('鍔犺浇鑱婂ぉ鍘嗗彶澶辫触:', error)
-    chatHistory.value = []
-  }
-}
-
-// 澶勭悊鏂囦欢鎷栨斁
-const uploadPdfFile = async (file) => {
-  if (!file) return
-
-  if (file.type !== 'application/pdf') {
-    alert('请上传 PDF 文件')
+const copyCurrentDocument = async () => {
+  if (currentDocument.value.fileType === 'pdf') {
+    notifyError('PDF 原文复制暂不支持，可复制引用片段')
     return
   }
 
-  if (currentPdfName.value) {
-    const confirmed = window.confirm('当前会话已有 PDF，重新上传会替换原知识库，是否继续？')
-    if (!confirmed) return
-  }
-
-  isUploading.value = true
-  uploadingFileName.value = file.name
-
   try {
-    const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
-    const data = await chatAPI.uploadPdf(file, uploadChatId)
-    const uploadResult = data?.data || data || {}
-
-    currentChatId.value = uploadResult.chatId || uploadChatId
-    currentPdfName.value = uploadResult.fileName || file.name
-    pdfFile.value = file
-    activeCitationPage.value = 1
-    pageScopedCitation.value = null
-
-    const newChat = {
-      id: currentChatId.value,
-      title: `PDF对话: ${currentPdfName.value.slice(0, 20)}${currentPdfName.value.length > 20 ? '...' : ''}`
-    }
-    const chatIndex = chatHistory.value.findIndex(chat => chat.id === currentChatId.value)
-    if (chatIndex === -1) {
-      chatHistory.value = [newChat, ...chatHistory.value]
-    } else {
-      chatHistory.value[chatIndex] = newChat
-    }
-
-    currentMessages.value = []
-    messageListVersion.value += 1
-    currentMessages.value.push({
-      role: 'assistant',
-      content: `已上传 PDF 文件：${currentPdfName.value}。您可以开始提问了。`,
-      timestamp: new Date(),
-      isMarkdown: true
-    })
+    await copyText(documentText.value)
+    notifySuccess('文档内容已复制')
   } catch (error) {
-    console.error('PDF 上传失败:', error)
-    alert('PDF 上传失败，请重试')
-  } finally {
-    isUploading.value = false
-    uploadingFileName.value = ''
+    console.error('复制文档内容失败:', error)
+    notifyError('复制文档内容失败')
   }
 }
 
-const handleDrop = async (event) => {
-  event.preventDefault()
-  isDragging.value = false
-  
-  const files = event.dataTransfer.files
-  if (files.length === 0) return
-  await uploadPdfFile(files[0])
-  return
-  
-  // 鑾峰彇绗竴涓枃浠?
-  const file = files[0]
-  
-  // 妫€鏌ユ槸鍚︿负 PDF 鏂囦欢
-  if (file.type !== 'application/pdf') {
-    alert('请上传 PDF 文件')
-    return
-  }
-  
-  // 璁剧疆涓婁紶鐘舵€佸拰鏂囦欢鍚?
-  isUploading.value = true
-  uploadingFileName.value = file.name
-  
+const requestAnswerDetail = async (prompt, mode = answerMode.value) => {
   try {
-    // 鍒涘缓 FormData
-    const formData = new FormData()
-    formData.append('file', file)
-    
-    // 鐢熸垚涓存椂 chatId 鎴栦娇鐢ㄧ幇鏈夌殑
-    const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
-    
-    // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
-    const data = await chatAPI.uploadPdf(file, uploadChatId)
-    
-    // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
-    currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
-    currentPdfName.value = file.name
-    pdfFile.value = file
-    activeCitationPage.value = 1
-    pageScopedCitation.value = null
-    
-    // 娣诲姞鍒拌亰澶╁巻鍙?
-    const newChat = {
-      id: currentChatId.value,
-      title: `PDF对话: ${file.name.slice(0, 20)}${file.name.length > 20 ? '...' : ''}`
-    }
-    
-    // 鏇存柊鑱婂ぉ鍘嗗彶 - 閬垮厤閲嶅娣诲姞
-    if (!chatHistory.value.some(chat => chat.id === currentChatId.value)) {
-      chatHistory.value = [newChat, ...chatHistory.value]
-    }
-    
-    // 娓呯┖娑堟伅
-    currentMessages.value = []
-    messageListVersion.value += 1
-    messageListVersion.value += 1
-    
-    // 娣诲姞绯荤粺娑堟伅
-    currentMessages.value.push({
-      role: 'assistant',
-      content: `已上传 PDF 文件：${file.name}。您可以开始提问了。`,
-      timestamp: new Date(),
-      isMarkdown: true
-    })
-    
-  } catch (error) {
-    console.error('涓婁紶澶辫触:', error)
-    alert('文件上传失败，请重试')
-  } finally {
-    isUploading.value = false
-    uploadingFileName.value = ''
+    return await chatAPI.getDocumentChatDetail(prompt, currentChatId.value, mode)
+  } catch (documentError) {
+    if (currentDocument.value.fileType !== 'pdf') throw documentError
+    console.warn('通用 document detail 失败，PDF 回退旧接口:', documentError)
+    return await chatAPI.getPdfChatDetail(prompt, currentChatId.value, mode)
   }
 }
 
-// 澶勭悊鎷栨嫿鎮仠
-const handleDragOver = (event) => {
-  event.preventDefault()
-  isDragging.value = true
-}
-
-// 澶勭悊鎷栨嫿绂诲紑
-const handleDragLeave = (event) => {
-  event.preventDefault()
-  isDragging.value = false
-}
-
-const triggerFileInput = () => {
-  fileInputRef.value?.click()
-}
-
-// 娣诲姞涓婁紶鏂囦欢鍚嶇姸鎬侊紙濡傛灉杩樻病鏈夌殑璇濓級
-const uploadingFileName = ref('')
-
-// 淇敼 sendMessage 鏂规硶
 const sendMessage = async () => {
-  if (!userInput.value.trim() || isStreaming.value) return
-  
-  const rawInput = userInput.value.trim()
-  const pageScope = pageScopedCitation.value
-  const scopedInput = pageScope
-    ? `请只基于这份 PDF 的第 ${pageScope.pageNumber} 页回答。如果答案超出该页，请明确说明无法仅凭这一页确认。用户问题：${rawInput}${pageScope.snippet ? `\n\n本页引用片段：${pageScope.snippet}` : ''}`
-    : rawInput
+  if (
+    !userInput.value.trim() ||
+    !currentChatId.value ||
+    !currentDocument.value.fileName ||
+    isStreaming.value ||
+    isUploading.value ||
+    isDeletingDocument.value
+  ) return
 
-  // 娣诲姞鐢ㄦ埛娑堟伅鍒拌亰澶╄褰?
-  const userMessage = {
+  const rawInput = userInput.value.trim()
+  const mode = answerMode.value || 'interview'
+
+  currentMessages.value.push({
     role: 'user',
     content: rawInput,
     timestamp: new Date()
-  }
-  currentMessages.value.push(userMessage)
-  
-  // 娓呯┖杈撳叆妗嗗苟璋冩暣楂樺害
-  const input = scopedInput
+  })
   userInput.value = ''
-  if (inputRef.value) {
-    inputRef.value.style.height = 'auto'
-  }
-  
-  // 婊氬姩鍒板簳閮?
+  if (inputRef.value) inputRef.value.style.height = 'auto'
   await scrollToBottom()
-  
-  // 娣诲姞涓€涓┖鐨勫姪鎵嬫秷鎭綔涓烘祦寮忓搷搴旂殑瀹瑰櫒
+
   const assistantMessageIndex = currentMessages.value.length
   currentMessages.value.push({
     role: 'assistant',
@@ -634,56 +671,25 @@ const sendMessage = async () => {
     timestamp: new Date(),
     isMarkdown: true
   })
-  
+
   try {
     isStreaming.value = true
-    
-    // 鍙戦€佽姹傚埌鏈嶅姟鍣?
-    const reader = await chatAPI.sendPdfMessage(input, currentChatId.value)
-    const decoder = new TextDecoder()
-    let result = ''
-    
-    // 澶勭悊娴佸紡鍝嶅簲
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      
-      const chunk = decoder.decode(value, { stream: true })
-      console.log('鏀跺埌娴佸紡鍝嶅簲鍧?', chunk)
-      result += chunk
-      
-      // 浣跨敤绱㈠紩鐩存帴鏇挎崲鏁翠釜娑堟伅瀵硅薄锛屽己鍒惰Е鍙戝搷搴斿紡鏇存柊
-      currentMessages.value[assistantMessageIndex] = {
-        role: 'assistant',
-        content: result,
-        timestamp: new Date(),
-        isMarkdown: true
-      }
-      
-      // 纭繚 DOM 鏇存柊骞舵粴鍔ㄥ埌搴曢儴
-      await nextTick()
-      await scrollToBottom()
+    const detail = await requestAnswerDetail(rawInput, mode)
+    currentMessages.value[assistantMessageIndex] = {
+      ...currentMessages.value[assistantMessageIndex],
+      content: detail?.answer || '',
+      citations: normalizeCitations(detail),
+      citationsLoaded: true
     }
-
-    try {
-      const detail = await chatAPI.getPdfChatDetail(input, currentChatId.value)
-      currentMessages.value[assistantMessageIndex] = {
-        ...currentMessages.value[assistantMessageIndex],
-        content: detail?.answer || result,
-        citations: normalizeCitations(detail),
-        citationsLoaded: true
-      }
-    } catch (detailError) {
-      console.error('加载引用来源失败:', detailError)
-    }
-    
   } catch (error) {
-    console.error('鍙戦€佹秷鎭け璐?', error)
+    console.error('问答失败:', error)
     currentMessages.value[assistantMessageIndex] = {
       role: 'assistant',
-      content: '发送消息失败，请重试。',
+      content: '问答失败，请稍后重试。',
       timestamp: new Date(),
-      isMarkdown: true
+      isMarkdown: true,
+      citations: [],
+      citationsLoaded: true
     }
   } finally {
     isStreaming.value = false
@@ -691,108 +697,28 @@ const sendMessage = async () => {
     await scrollToBottom()
   }
 }
-
-// 鍚屾牱闇€瑕佷慨鏀规枃浠朵笂浼犲鐞嗗嚱鏁?
-const handleFileUpload = async (event) => {
-  const files = event.target.files
-  if (files.length === 0) return
-  await uploadPdfFile(files[0])
-  event.target.value = ''
-  return
-  
-  const file = files[0]
-  
-  // 妫€鏌ユ槸鍚︿负 PDF 鏂囦欢
-  if (file.type !== 'application/pdf') {
-    alert('请上传 PDF 文件')
-    return
-  }
-  
-  // 璁剧疆涓婁紶鐘舵€佸拰鏂囦欢鍚?
-  isUploading.value = true
-  uploadingFileName.value = file.name
-  
-  try {
-    // 鍒涘缓 FormData
-    const formData = new FormData()
-    formData.append('file', file)
-    
-    // 鐢熸垚涓存椂 chatId 鎴栦娇鐢ㄧ幇鏈夌殑
-    const uploadChatId = currentChatId.value || `pdf_${Date.now()}`
-    
-    // 鍙戦€佷笂浼犺姹傦紝淇 API 璺緞
-    const data = await chatAPI.uploadPdf(file, uploadChatId)
-    
-    // 淇濆瓨鑱婂ぉ ID 鍜屾枃浠跺悕
-    currentChatId.value = data?.data?.chatId || data?.chatId || uploadChatId
-    currentPdfName.value = file.name
-    pdfFile.value = file
-    activeCitationPage.value = 1
-    pageScopedCitation.value = null
-    
-    // 娣诲姞鍒拌亰澶╁巻鍙?
-    const newChat = {
-      id: currentChatId.value,
-      title: `PDF对话: ${file.name.slice(0, 20)}${file.name.length > 20 ? '...' : ''}`
-    }
-    
-    // 鏇存柊鑱婂ぉ鍘嗗彶 - 閬垮厤閲嶅娣诲姞
-    if (!chatHistory.value.some(chat => chat.id === currentChatId.value)) {
-      chatHistory.value = [newChat, ...chatHistory.value]
-    }
-    
-    // 娓呯┖娑堟伅
-    currentMessages.value = []
-    
-    // 娣诲姞绯荤粺娑堟伅
-    currentMessages.value.push({
-      role: 'assistant',
-      content: `已上传 PDF 文件：${file.name}。您可以开始提问了。`,
-      timestamp: new Date(),
-      isMarkdown: true
-    })
-    
-  } catch (error) {
-    console.error('涓婁紶澶辫触:', error)
-    alert('文件上传失败，请重试')
-  } finally {
-    isUploading.value = false
-    uploadingFileName.value = ''
-    // 娓呯┖鏂囦欢杈撳叆锛屽厑璁搁噸鏂伴€夋嫨鍚屼竴鏂囦欢
-    event.target.value = ''
-  }
-}
-
-// 鐩戝惉娓呯悊浜嬩欢
-const clearMessageCitations = () => {
-  currentMessages.value = currentMessages.value.map(message => ({
-    ...message,
-    citations: [],
-    citationsLoaded: false
-  }))
-  messageListVersion.value += 1
-}
-
-const deleteCurrentPdf = async () => {
-  if (!currentChatId.value || !currentPdfName.value || isDeletingPdf.value) return
-
-  const confirmed = window.confirm('确认删除当前 PDF 知识库吗？删除后该会话将不再基于该文件回答。')
+const deleteCurrentDocument = async () => {
+  if (!currentChatId.value || !currentDocument.value.fileName || isDeletingDocument.value) return
+  const confirmed = window.confirm('确认删除当前文档知识库吗？删除后该会话将不再基于该文件回答。')
   if (!confirmed) return
 
-  isDeletingPdf.value = true
+  isDeletingDocument.value = true
   try {
-    await chatAPI.deletePdfFile(currentChatId.value, currentPdfName.value)
-    currentPdfName.value = ''
-    pdfFile.value = null
-    activeCitationPage.value = 1
-    pageScopedCitation.value = null
+    try {
+      await chatAPI.deleteDocumentFile(currentChatId.value, currentDocument.value.fileName)
+    } catch (documentError) {
+      if (currentDocument.value.fileType !== 'pdf') throw documentError
+      console.warn('通用 document 删除失败，PDF 回退旧接口:', documentError)
+      await chatAPI.deletePdfFile(currentChatId.value, currentDocument.value.fileName)
+    }
+    resetDocumentState()
     clearMessageCitations()
-    alert('当前 PDF 知识库已删除')
+    notifySuccess('当前文档已删除')
   } catch (error) {
-    console.error('删除当前 PDF 失败:', error)
-    alert('删除当前 PDF 失败，请稍后重试')
+    console.error('删除当前文档失败:', error)
+    notifyError('删除失败，请稍后重试。')
   } finally {
-    isDeletingPdf.value = false
+    isDeletingDocument.value = false
   }
 }
 
@@ -800,416 +726,147 @@ onMounted(() => {
   loadChatHistory()
   adjustTextareaHeight()
 })
-
-onUnmounted(() => {
-  // 绉婚櫎浜嬩欢鐩戝惉鍣?
-  window.removeEventListener('cleanupChatPDF', cleanupResources)
-})
 </script>
 
 <style scoped lang="scss">
 .chat-pdf {
   position: fixed;
-  top: 64px;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 64px 0 0;
   display: flex;
   background: var(--bg-color);
   overflow: hidden;
+}
 
-  .chat-container {
-    flex: 1;
-    display: flex;
-    max-width: 1800px;
-    width: 100%;
-    margin: 0 auto;
-    padding: 1.5rem 2rem;
-    gap: 1.5rem;
-    height: 100%;
-    overflow: hidden;
+.chat-container {
+  flex: 1;
+  display: flex;
+  max-width: 1800px;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+  padding: 1.5rem 2rem;
+  gap: 1.5rem;
+  overflow: hidden;
+}
+
+.sidebar {
+  width: 300px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(10px);
+  border-radius: 1rem;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sidebar-header {
+  padding: 1.5rem;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.logo-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.logo {
+  width: 2rem;
+  height: 2rem;
+  color: #9333ea;
+}
+
+.title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  background: linear-gradient(120deg, #9333ea 0%, #c026d3 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem 0;
+}
+
+.history-header {
+  padding: 0.5rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #666;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.new-chat-btn,
+.upload-button,
+.send-button {
+  border: none;
+  cursor: pointer;
+}
+
+.new-chat-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #9333ea;
+  color: white;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1.5rem;
+  cursor: pointer;
+
+  &:hover,
+  &.active {
+    background: rgba(147, 51, 234, 0.1);
   }
 
-  .sidebar {
-    width: 300px;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    border-radius: 1rem;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    
-    .sidebar-header {
-      padding: 1.5rem;
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-
-      .logo-link {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        text-decoration: none;
-        color: inherit;
-        transition: opacity 0.2s;
-        
-        &:hover {
-          opacity: 0.8;
-        }
-      }
-
-      .logo {
-        width: 2rem;
-        height: 2rem;
-        color: #9333ea;
-      }
-
-      .title {
-        font-size: 1.5rem;
-        font-weight: bold;
-        background: linear-gradient(120deg, #9333ea 0%, #c026d3 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-      }
-    }
-    
-    .history-list {
-      flex: 1;
-      overflow-y: auto;
-      padding: 1rem 0;
-      
-      .history-header {
-        padding: 0.5rem 1.5rem;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        
-        span {
-          font-size: 0.875rem;
-          font-weight: 500;
-          color: #666;
-          text-transform: uppercase;
-        }
-
-        .new-chat-btn {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-          padding: 0.5rem 0.75rem;
-          border: none;
-          border-radius: 0.5rem;
-          background: #9333ea;
-          color: white;
-          font-size: 0.875rem;
-          cursor: pointer;
-          transition: all 0.2s;
-
-          &:hover {
-            background: #7e22ce;
-          }
-
-          .icon {
-            width: 1rem;
-            height: 1rem;
-          }
-        }
-      }
-      
-      .history-item {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        padding: 0.75rem 1.5rem;
-        cursor: pointer;
-        transition: background-color 0.2s;
-        
-        &:hover {
-          background: rgba(0, 0, 0, 0.05);
-        }
-        
-        &.active {
-          background: rgba(147, 51, 234, 0.1);
-          
-          .icon {
-            color: #9333ea;
-          }
-          
-          .title {
-            color: #9333ea;
-          }
-        }
-        
-        .icon {
-          width: 1.25rem;
-          height: 1.25rem;
-          color: #666;
-        }
-        
-        .title {
-          flex: 1;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          color: #333;
-        }
-      }
-    }
+  &.active .title,
+  &.active .icon {
+    color: #9333ea;
   }
 
-  .chat-main {
+  .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+    color: #666;
+  }
+
+  .title {
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    border-radius: 1rem;
     overflow: hidden;
-
-    .file-input-global {
-      display: none;
-    }
-
-    .pdf-header {
-      flex-shrink: 0;
-      padding: 1rem 2rem;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-      background: rgba(255, 255, 255, 0.98);
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-
-      .icon {
-        width: 1.5rem;
-        height: 1.5rem;
-        color: #666;
-      }
-
-      .filename {
-        font-size: 1rem;
-        color: #333;
-      }
-    }
-    
-    .messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 2rem;
-
-      .empty-state {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        color: #999;
-        gap: 1rem;
-
-        .big-icon {
-          width: 4rem;
-          height: 4rem;
-          color: #ccc;
-        }
-      }
-    }
-    
-    .input-area {
-      flex-shrink: 0;
-      padding: 1.5rem 2rem;
-      background: rgba(255, 255, 255, 0.98);
-      border-top: 1px solid rgba(0, 0, 0, 0.05);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 1rem;
-      align-items: flex-end;
-
-      .page-scope-banner {
-        width: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 1rem;
-        padding: 0.85rem 1rem;
-        border-radius: 0.9rem;
-        background: rgba(147, 51, 234, 0.08);
-        color: #6b21a8;
-        font-size: 0.9rem;
-      }
-
-      .clear-scope-button {
-        border: none;
-        background: rgba(126, 34, 206, 0.12);
-        color: #6b21a8;
-        border-radius: 999px;
-        padding: 0.4rem 0.8rem;
-        cursor: pointer;
-        transition: background-color 0.2s ease;
-
-        &:hover {
-          background: rgba(126, 34, 206, 0.18);
-        }
-      }
-      
-      textarea {
-        flex: 1;
-        min-width: 0;
-        resize: none;
-        border: 1px solid rgba(0, 0, 0, 0.1);
-        background: white;
-        border-radius: 0.75rem;
-        padding: 1rem;
-        color: inherit;
-        font-family: inherit;
-        font-size: 1rem;
-        line-height: 1.5;
-        max-height: 150px;
-        
-        &:focus {
-          outline: none;
-          border-color: #333;
-          box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1);
-        }
-
-        &:disabled {
-          background: #f5f5f5;
-          cursor: not-allowed;
-        }
-      }
-      
-      .send-button {
-        background: #333;
-        color: white;
-        border: none;
-        border-radius: 0.5rem;
-        width: 2.5rem;
-        height: 2.5rem;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition: background-color 0.3s;
-        
-        &:hover:not(:disabled) {
-          background: #000;
-        }
-        
-        &:disabled {
-          background: #ccc;
-          cursor: not-allowed;
-        }
-        
-        .icon {
-          width: 1.25rem;
-          height: 1.25rem;
-        }
-      }
-    }
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.95rem;
+    color: #333;
+    background: none;
+    -webkit-text-fill-color: initial;
   }
 }
 
-.dark {
-  .sidebar {
-    background: rgba(40, 40, 40, 0.95);
+.chat-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(10px);
+  border-radius: 1rem;
+  overflow: hidden;
+}
 
-    .sidebar-header {
-      border-bottom-color: rgba(255, 255, 255, 0.05);
-    }
-
-    .history-list {
-      .history-header {
-        span {
-          color: #999;
-        }
-
-        .new-chat-btn {
-          background: rgba(147, 51, 234, 0.8);
-
-          &:hover {
-            background: #9333ea;
-          }
-        }
-      }
-
-      .history-item {
-        &:hover {
-          background: rgba(255, 255, 255, 0.05);
-        }
-
-        &.active {
-          background: rgba(147, 51, 234, 0.15);
-        }
-
-        .icon {
-          color: #999;
-        }
-
-        .title {
-          color: #fff;
-        }
-      }
-    }
-  }
-  
-  .chat-main {
-    background: rgba(40, 40, 40, 0.95);
-    
-    .pdf-header {
-      background: rgba(30, 30, 30, 0.98);
-      border-bottom-color: rgba(255, 255, 255, 0.05);
-
-      .icon {
-        color: #999;
-      }
-
-      .filename {
-        color: #fff;
-      }
-    }
-
-    .messages {
-      .empty-state {
-        color: #666;
-
-        .big-icon {
-          color: #444;
-        }
-      }
-    }
-
-    .input-area {
-      background: rgba(30, 30, 30, 0.98);
-      border-top-color: rgba(255, 255, 255, 0.05);
-
-      .page-scope-banner {
-        background: rgba(147, 51, 234, 0.16);
-        color: #f3e8ff;
-      }
-
-      .clear-scope-button {
-        background: rgba(255, 255, 255, 0.12);
-        color: #f5d0fe;
-
-        &:hover {
-          background: rgba(255, 255, 255, 0.18);
-        }
-      }
-      
-      textarea {
-        background: rgba(50, 50, 50, 0.95);
-        border-color: rgba(255, 255, 255, 0.1);
-        color: white;
-        
-        &:focus {
-          border-color: #666;
-          box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.1);
-        }
-
-        &:disabled {
-          background: rgba(30, 30, 30, 0.95);
-        }
-      }
-    }
-  }
+.file-input-global {
+  display: none;
 }
 
 .upload-welcome {
@@ -1218,745 +875,337 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2rem;
   gap: 3rem;
+  padding: 2rem;
+}
 
-  .main-title {
-    font-size: 3rem;
-    font-weight: bold;
-    text-align: center;
+.main-title {
+  font-size: 3rem;
+  font-weight: 700;
+  text-align: center;
+}
 
-    .highlight {
-      color: #9333ea;
-      background: linear-gradient(120deg, #9333ea 0%, #c026d3 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-  }
+.drop-zone {
+  width: 100%;
+  max-width: 640px;
+  min-height: 300px;
+  border: 2px dashed #e5e7eb;
+  border-radius: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.5);
+  transition: all 0.3s ease;
 
-  .drop-zone {
-    width: 100%;
-    max-width: 600px;
-    min-height: 300px;
-    border: 2px dashed #e5e7eb;
-    border-radius: 1rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.3s ease;
-    background: rgba(255, 255, 255, 0.5);
-    backdrop-filter: blur(10px);
-
-    &.dragging {
-      border-color: #9333ea;
-      background: rgba(147, 51, 234, 0.05);
-    }
-
-    &.uploading {
-      border-style: dashed;
-      border-color: #007CF0;
-      background: rgba(0, 124, 240, 0.05);
-    }
-
-    .upload-content {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 1rem;
-      padding: 2rem;
-
-      .upload-status {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 1.5rem;
-
-        .spinner {
-          width: 48px;
-          height: 48px;
-          border: 4px solid rgba(0, 124, 240, 0.1);
-          border-left-color: #007CF0;
-          border-radius: 50%;
-          animation: spin 1s linear infinite;
-        }
-
-        .upload-progress {
-          text-align: center;
-
-          .status-text {
-            font-size: 1.25rem;
-            color: #007CF0;
-            margin-bottom: 0.5rem;
-          }
-
-          .filename {
-            font-size: 0.875rem;
-            color: #666;
-            max-width: 300px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-          }
-        }
-      }
-
-      .upload-icon {
-        width: 4rem;
-        height: 4rem;
-        color: #9333ea;
-      }
-
-      .upload-text {
-        font-size: 1.25rem;
-        color: #666;
-      }
-
-      .file-input {
-        display: none;
-      }
-
-      .upload-button {
-        background: #9333ea;
-        color: white;
-        border: none;
-        padding: 0.75rem 2rem;
-        border-radius: 0.5rem;
-        font-size: 1rem;
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        cursor: pointer;
-        transition: all 0.3s ease;
-
-        &:hover {
-          background: #7e22ce;
-        }
-
-        &.uploading {
-          background: #9333ea80;
-          cursor: not-allowed;
-        }
-
-        .icon {
-          width: 1.25rem;
-          height: 1.25rem;
-        }
-      }
-    }
+  &.dragging {
+    border-color: #9333ea;
+    background: rgba(147, 51, 234, 0.05);
   }
 }
 
-.dark {
-  .upload-welcome {
-    .drop-zone {
-      border-color: #444;
-      background: rgba(40, 40, 40, 0.5);
+.upload-content,
+.upload-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  text-align: center;
+}
 
-      &.dragging {
-        border-color: #9333ea;
-        background: rgba(147, 51, 234, 0.1);
-      }
+.upload-icon {
+  width: 4rem;
+  height: 4rem;
+  color: #9333ea;
+}
 
-      &.uploading {
-        border-color: #007CF0;
-        background: rgba(0, 124, 240, 0.1);
-      }
+.upload-text {
+  color: #555;
+  font-size: 1.2rem;
+}
 
-      .upload-content {
-        .upload-status {
-          .spinner {
-            border-color: rgba(0, 124, 240, 0.2);
-            border-left-color: #007CF0;
-          }
+.support-text {
+  color: #6b7280;
+  font-size: 0.9rem;
+}
 
-          .upload-progress {
-            .status-text {
-              color: #007CF0;
-            }
+.upload-button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  padding: 0.75rem 2rem;
+  background: #9333ea;
+  color: #fff;
+  font-size: 1rem;
+}
 
-            .filename {
-              color: #999;
-            }
-          }
-        }
-      }
-    }
-  }
+.spinner {
+  width: 48px;
+  height: 48px;
+  border: 4px solid rgba(0, 124, 240, 0.1);
+  border-left-color: #007cf0;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+.status-text {
+  color: #007cf0;
+  font-size: 1.2rem;
+}
+
+.filename {
+  color: #666;
 }
 
 .split-view {
   flex: 1;
   display: flex;
+  min-height: 0;
   overflow: hidden;
+}
 
-  .pdf-view {
-    flex: 1;
-    max-width: 50%;
+.chat-view {
+  flex: 1;
+  min-width: 400px;
+  max-width: 50%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+
+.current-document-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(249, 250, 251, 0.96);
+}
+
+.current-document-name {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #374151;
+  font-weight: 600;
+
+  .icon {
+    width: 1.15rem;
+    height: 1.15rem;
+    color: #7e22ce;
+  }
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  strong {
+    flex-shrink: 0;
+    padding: 0.18rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(147, 51, 234, 0.1);
+    color: #6b21a8;
+    font-size: 0.75rem;
+  }
+}
+
+.current-document-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.doc-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2.1rem;
+  padding: 0 0.75rem;
+  border: 1px solid rgba(147, 51, 234, 0.16);
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #6b21a8;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  &.danger {
+    color: #b91c1c;
+    border-color: rgba(185, 28, 28, 0.16);
+  }
+
+  .icon {
+    width: 1rem;
+    height: 1rem;
+  }
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.5rem;
+}
+
+.message-block {
+  margin-bottom: 1rem;
+}
+
+.input-area {
+  flex-shrink: 0;
+  padding: 1.5rem 2rem;
+  background: rgba(255, 255, 255, 0.98);
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-end;
+
+  .answer-mode-control {
+    width: 100%;
     display: flex;
-    flex-direction: column;
-    border-right: 1px solid rgba(0, 0, 0, 0.1);
-    background: #fff;
+    align-items: center;
+    gap: 0.6rem;
+    color: #6b7280;
+    font-size: 0.86rem;
 
-    .pdf-header {
-      padding: 1rem 1.5rem;
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      background: #f8f9fa;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-
-      .icon {
-        width: 1.5rem;
-        height: 1.5rem;
-        color: #666;
-      }
-
-      .filename {
-        flex: 1;
-        font-weight: 500;
-        color: #333;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      .page-control {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-
-        .page-btn {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 2rem;
-          height: 2rem;
-          border: none;
-          border-radius: 0.375rem;
-          background: #fff;
-          color: #666;
-          cursor: pointer;
-          transition: all 0.2s;
-
-          &:hover:not(:disabled) {
-            background: #f0f0f0;
-            color: #333;
-          }
-
-          &:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-          }
-
-          .icon {
-            width: 1.25rem;
-            height: 1.25rem;
-          }
-        }
-
-        .page-info {
-          font-size: 0.875rem;
-          color: #666;
-          min-width: 4rem;
-          text-align: center;
-        }
-      }
+    label {
+      flex-shrink: 0;
+      font-weight: 700;
+      color: #374151;
     }
 
-    .pdf-content {
-      position: relative;  // 娣诲姞鐩稿瀹氫綅
-      flex: 1;
-      overflow-y: auto;
-      background: #f1f1f1;
-      padding: 1rem;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 1rem;
+    select {
+      height: 2rem;
+      border: 1px solid rgba(147, 51, 234, 0.18);
+      border-radius: 0.5rem;
+      background: #fff;
+      color: #4c1d95;
+      font: inherit;
+      font-weight: 600;
+      padding: 0 0.6rem;
+    }
 
-      .pdf-loading {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 1rem;
-        z-index: 10;  // 纭繚鍔犺浇鎻愮ず鍦ㄦ渶涓婂眰
-        background: rgba(255, 255, 255, 0.9);  // 娣诲姞鍗婇€忔槑鑳屾櫙
-        padding: 2rem;
-        border-radius: 1rem;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-
-        .loading-spinner {
-          width: 48px;
-          height: 48px;
-          border: 4px solid rgba(0, 124, 240, 0.1);
-          border-left-color: #007CF0;
-          border-radius: 50%;
-          animation: spin 1s linear infinite;
-        }
-
-        .loading-text {
-          color: #666;
-          font-size: 1rem;
-          font-weight: 500;
-        }
-      }
-
-      canvas {
-        background: #fff;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        max-width: 100%;
-        height: auto !important;
-        flex-shrink: 0;
-      }
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   }
 
-  .chat-view {
+  textarea {
     flex: 1;
-    min-width: 400px;
-    max-width: 50%;
-    display: flex;
-    flex-direction: column;
-    background: #fff;
+    min-width: 0;
+    resize: none;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    background: white;
+    border-radius: 0.75rem;
+    padding: 1rem;
+    color: inherit;
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.5;
+    max-height: 150px;
 
-    .current-pdf-bar {
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-      padding: 0.9rem 1.25rem;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-      background: rgba(249, 250, 251, 0.96);
-    }
-
-    .current-pdf-name {
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      color: #374151;
-      font-weight: 600;
-
-      .icon {
-        width: 1.15rem;
-        height: 1.15rem;
-        color: #7e22ce;
-        flex-shrink: 0;
-      }
-
-      span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-    }
-
-    .current-pdf-actions {
-      display: flex;
-      align-items: center;
-      gap: 0.55rem;
-      flex-shrink: 0;
-    }
-
-    .pdf-action-button {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      height: 2.1rem;
-      padding: 0 0.75rem;
-      border: 1px solid rgba(147, 51, 234, 0.16);
-      border-radius: 0.5rem;
-      background: #fff;
-      color: #6b21a8;
-      font-size: 0.86rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background-color 0.2s ease, border-color 0.2s ease;
-
-      &:hover:not(:disabled) {
-        background: rgba(147, 51, 234, 0.08);
-        border-color: rgba(147, 51, 234, 0.28);
-      }
-
-      &:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-
-      &.danger {
-        color: #b91c1c;
-        border-color: rgba(185, 28, 28, 0.16);
-
-        &:hover:not(:disabled) {
-          background: rgba(185, 28, 28, 0.08);
-          border-color: rgba(185, 28, 28, 0.28);
-        }
-      }
-
-      .icon {
-        width: 1rem;
-        height: 1rem;
-      }
-    }
-
-    .messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 1.5rem;
-
-      .message-block {
-        margin-bottom: 1rem;
-      }
-
-      .citation-panel {
-        margin-left: 3.5rem;
-        margin-top: -0.5rem;
-        margin-bottom: 0.75rem;
-        padding: 0.9rem 1rem;
-        border-radius: 0.9rem;
-        background: rgba(147, 51, 234, 0.06);
-        border: 1px solid rgba(147, 51, 234, 0.12);
-      }
-
-      .citation-header {
-        font-size: 0.82rem;
-        font-weight: 700;
-        color: #7e22ce;
-        margin-bottom: 0.6rem;
-        letter-spacing: 0.02em;
-      }
-
-      .citation-item + .citation-item {
-        margin-top: 0.7rem;
-        padding-top: 0.7rem;
-        border-top: 1px solid rgba(147, 51, 234, 0.1);
-      }
-
-      .citation-item {
-        cursor: default;
-        border-radius: 0.7rem;
-        padding: 0.15rem 0.2rem;
-        transition: background-color 0.2s ease, transform 0.2s ease;
-
-        &.has-page {
-          cursor: pointer;
-        }
-
-        &.has-page:hover {
-          background: rgba(147, 51, 234, 0.08);
-          transform: translateY(-1px);
-        }
-
-        &:focus-visible {
-          outline: 2px solid rgba(147, 51, 234, 0.45);
-          outline-offset: 2px;
-        }
-      }
-
-      .citation-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.6rem;
-        margin-bottom: 0.35rem;
-        font-size: 0.78rem;
-        color: #6b7280;
-      }
-
-      .citation-snippet {
-        font-size: 0.9rem;
-        line-height: 1.55;
-        color: #374151;
-        white-space: pre-wrap;
-      }
-
-      .citation-empty {
-        font-size: 0.9rem;
-        line-height: 1.55;
-        color: #6b7280;
-      }
-
-      .citation-actions {
-        display: flex;
-        gap: 0.6rem;
-        margin-top: 0.8rem;
-        flex-wrap: wrap;
-      }
-
-      .citation-action {
-        border: none;
-        border-radius: 999px;
-        padding: 0.45rem 0.9rem;
-        font-size: 0.82rem;
-        font-weight: 600;
-        cursor: pointer;
-        transition: transform 0.2s ease, background-color 0.2s ease;
-
-        &:hover {
-          transform: translateY(-1px);
-        }
-
-        &.ghost {
-          background: rgba(255, 255, 255, 0.9);
-          color: #6b21a8;
-          border: 1px solid rgba(147, 51, 234, 0.15);
-        }
-
-        &.primary {
-          background: #7e22ce;
-          color: #fff;
-        }
-      }
-    }
-
-    .input-area {
-      flex-shrink: 0;
-      padding: 1.5rem 2rem;
-      background: rgba(255, 255, 255, 0.98);
-      border-top: 1px solid rgba(0, 0, 0, 0.05);
-      display: flex;
-      gap: 1rem;
-      align-items: flex-end;
-      
-      textarea {
-        flex: 1;
-        resize: none;
-        border: 1px solid rgba(0, 0, 0, 0.1);
-        background: white;
-        border-radius: 0.75rem;
-        padding: 1rem;
-        color: inherit;
-        font-family: inherit;
-        font-size: 1rem;
-        line-height: 1.5;
-        max-height: 150px;
-        
-        &:focus {
-          outline: none;
-          border-color: #333;
-          box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1);
-        }
-
-        &:disabled {
-          background: #f5f5f5;
-          cursor: not-allowed;
-        }
-      }
-      
-      .send-button {
-        background: #333;
-        color: white;
-        border: none;
-        border-radius: 0.5rem;
-        width: 2.5rem;
-        height: 2.5rem;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition: background-color 0.3s;
-        
-        &:hover:not(:disabled) {
-          background: #000;
-        }
-        
-        &:disabled {
-          background: #ccc;
-          cursor: not-allowed;
-        }
-        
-        .icon {
-          width: 1.25rem;
-          height: 1.25rem;
-        }
-      }
+    &:focus {
+      outline: none;
+      border-color: #333;
+      box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1);
     }
   }
 }
 
-.dark {
-  .split-view {
-    .pdf-view {
-      border-right-color: rgba(255, 255, 255, 0.1);
-      background: #1a1a1a;
+.page-scope-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.8rem;
+  background: rgba(147, 51, 234, 0.08);
+  color: #6b21a8;
+  font-size: 0.9rem;
+}
 
-      .pdf-header {
-        background: rgba(30, 30, 30, 0.98);
-        border-bottom-color: rgba(255, 255, 255, 0.1);
+.clear-scope-button {
+  border: none;
+  background: rgba(126, 34, 206, 0.12);
+  color: #6b21a8;
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+}
 
-        .icon {
-          color: #999;
-        }
+.send-button {
+  width: 2.5rem;
+  height: 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: #333;
+  color: white;
 
-        .filename {
-          color: #fff;
-        }
+  &:disabled {
+    background: #ccc;
+    cursor: not-allowed;
+  }
 
-        .page-control {
-          .page-btn {
-            background: rgba(255, 255, 255, 0.1);
-            color: #999;
+  .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
 
-            &:hover:not(:disabled) {
-              background: rgba(255, 255, 255, 0.2);
-              color: #fff;
-            }
-          }
+.icon {
+  width: 1rem;
+  height: 1rem;
+}
 
-          .page-info {
-            color: #999;
-          }
-        }
-      }
-
-      .pdf-content {
-        background: #0d0d0d;
-
-        .pdf-loading {
-          .loading-spinner {
-            border-color: rgba(0, 124, 240, 0.2);
-            border-left-color: #007CF0;
-          }
-
-          .loading-text {
-            color: #999;
-          }
-        }
-
-        canvas {
-          background: #1a1a1a;
-        }
-      }
-    }
-
-    .chat-view {
-      background: #1a1a1a;
-
-      .current-pdf-bar {
-        background: rgba(17, 24, 39, 0.94);
-        border-bottom-color: rgba(255, 255, 255, 0.08);
-      }
-
-      .current-pdf-name {
-        color: #e5e7eb;
-
-        .icon {
-          color: #d8b4fe;
-        }
-      }
-
-      .pdf-action-button {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: rgba(216, 180, 254, 0.18);
-        color: #f3e8ff;
-
-        &:hover:not(:disabled) {
-          background: rgba(216, 180, 254, 0.1);
-          border-color: rgba(216, 180, 254, 0.3);
-        }
-
-        &.danger {
-          color: #fecaca;
-          border-color: rgba(248, 113, 113, 0.22);
-
-          &:hover:not(:disabled) {
-            background: rgba(248, 113, 113, 0.12);
-            border-color: rgba(248, 113, 113, 0.34);
-          }
-        }
-      }
-
-      .messages {
-        .citation-panel {
-          background: rgba(147, 51, 234, 0.12);
-          border-color: rgba(192, 38, 211, 0.18);
-        }
-
-        .citation-header {
-          color: #d8b4fe;
-        }
-
-        .citation-item + .citation-item {
-          border-top-color: rgba(216, 180, 254, 0.12);
-        }
-
-        .citation-item.has-page:hover {
-          background: rgba(216, 180, 254, 0.08);
-        }
-
-        .citation-meta {
-          color: #9ca3af;
-        }
-
-        .citation-snippet {
-          color: #e5e7eb;
-        }
-
-        .citation-empty {
-          color: #cbd5e1;
-        }
-
-        .citation-action {
-          &.ghost {
-            background: rgba(255, 255, 255, 0.06);
-            border-color: rgba(255, 255, 255, 0.08);
-            color: #f3e8ff;
-          }
-
-          &.primary {
-            background: #a855f7;
-          }
-        }
-      }
-    }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
 @media (max-width: 1024px) {
   .split-view {
     flex-direction: column;
-
-    .pdf-view {
-      height: 50vh;
-      border-right: none;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-    }
-
-    .chat-view {
-      width: 100%;
-      min-width: 0;
-      height: 50vh;
-    }
   }
 
-  .dark .split-view .pdf-view {
-    border-bottom-color: rgba(255, 255, 255, 0.1);
+  .chat-view {
+    min-width: 0;
+    max-width: 100%;
+    height: 50%;
   }
 }
 
 @media (max-width: 768px) {
-  .chat-pdf {
-    .chat-container {
-      padding: 0;
-    }
-    
-    .sidebar {
-      display: none;
-    }
-    
-    .chat-main {
-      border-radius: 0;
-    }
+  .chat-container {
+    padding: 0;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .chat-main {
+    border-radius: 0;
   }
 }
-
-// 娣诲姞鍔ㄧ敾
-@keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
-</style> 
+</style>
