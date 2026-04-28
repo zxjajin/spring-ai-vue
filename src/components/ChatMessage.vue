@@ -199,6 +199,8 @@ const props = defineProps({
   }
 })
 
+const emit = defineEmits(['copied', 'copy-error'])
+
 const isUser = computed(() => props.message.role === 'user')
 
 // 复制内容到剪贴板
@@ -217,6 +219,7 @@ const copyContent = async () => {
     
     await copyText(textToCopy);
     copied.value = true;
+    emit('copied', { isUser: isUser.value })
     
     // 3秒后重置复制状态
     setTimeout(() => {

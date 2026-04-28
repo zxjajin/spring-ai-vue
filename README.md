@@ -8,7 +8,7 @@
 
 - 通用 AI 聊天：支持文本输入、历史会话和流式回复。
 - 智能客服：面向咨询场景的客服式问答页面。
-- 文档知识库问答：支持 PDF、Markdown、DOCX 上传、预览、问答、引用来源展示和文档管理。
+- 文档知识库问答：支持 PDF、Markdown、DOCX 上传、预览、问答、引用来源展示、复制和文档管理。
 - AI 游戏：提供互动式对话游戏体验。
 - 全局体验：支持深浅色主题、首页导航和响应式布局。
 
@@ -19,8 +19,8 @@
 ### 文件支持
 
 - PDF：上传、恢复预览、页码跳转、引用页跳转。
-- Markdown：上传、渲染预览、复制原文、按标题尽量定位引用。
-- DOCX：上传、后端恢复文件流、前端通过 `mammoth` 解析预览、复制解析文本。
+- Markdown：上传、渲染预览、复制原文、按标题或内容片段定位引用。
+- DOCX：上传、后端恢复文件流、前端通过 `mammoth` 解析预览、复制解析文本、按段落或内容片段定位引用。
 
 不支持的文件类型会提示：
 
@@ -40,6 +40,14 @@
 
 前端默认使用 detail 接口完成问答，请求一次即可返回 `answer + references/citations`，避免同一次提问同时调用 `/chat` 和 `/chat/detail`。
 
+### 回答体验
+
+- 用户发送问题后立即显示 assistant 等待态，提示“正在检索文档 / 正在生成回答”。
+- detail 接口返回后用正式回答替换等待态，失败时替换为错误提示。
+- 发送中会禁用发送按钮，避免重复提交。
+- AI answer 渲染前会压缩连续空行并清理行尾空格，让解释模式内容更紧凑。
+- 历史会话打开后、发送新问题后、回答和引用渲染后，右侧聊天区域会自动滚动到底部。
+
 ### 引用来源
 
 引用展示优先使用 `references`，为空时兼容 `citations`。
@@ -58,9 +66,19 @@
 - `score`
 - `content` / `snippet`
 
-引用正文会做空格 normalize，长文本默认折叠到约 260 字，支持展开、收起、复制引用片段。PDF 引用支持点击跳转页码，Markdown / DOCX 引用会尽量滚动到标题或段落附近。
+引用卡片体验：
 
-### 复制能力
+- Markdown 引用展示和复制会清洗 `##`、`**`、`>`、列表前缀、代码块围栏等 Markdown 符号。
+- PDF / DOCX 引用只做空白 normalize，避免过度清洗。
+- 引用默认最多显示 5 行或约 260 字，支持逐条展开和收起。
+- 相关性统一展示为 `相关度`、`距离` 或 `分数`，避免同屏混用“相似度 1.170”和“相似度 93.9%”。
+- PDF 引用支持点击跳转页码。
+- Markdown / DOCX 引用会优先根据标题、段落序号或内容关键字滚动到左侧预览附近，并短暂高亮。
+- 无法精确定位时会用 Toast 提示用户可复制后在文档中搜索。
+
+### 复制和提示
+
+复制能力：
 
 - 复制 AI 回答全文。
 - 复制代码块。
@@ -68,7 +86,7 @@
 - 复制 Markdown 原文。
 - 复制 DOCX 解析文本。
 
-复制逻辑统一使用 `src/utils/clipboard.js`，兼容 `navigator.clipboard` 不可用的场景。
+复制逻辑统一使用 `src/utils/clipboard.js`，兼容 `navigator.clipboard` 不可用的场景。文档问答页面使用非阻塞 Toast 提示复制成功、复制失败和引用定位结果，不再使用浏览器 `alert` 阻塞页面。
 
 ## 技术栈
 
@@ -111,9 +129,9 @@ src/
 
 - `src/components/ChatMessage.vue`：聊天消息渲染、AI 回答复制、代码块复制
 - `src/components/PDFViewer.vue`：PDF 预览与页码跳转
-- `src/components/MarkdownViewer.vue`：Markdown 预览与原文复制
-- `src/components/DocxViewer.vue`：DOCX 解析预览与文本复制
-- `src/components/ReferenceList.vue`：引用来源展示、折叠、选中和复制
+- `src/components/MarkdownViewer.vue`：Markdown 预览、原文复制、引用定位高亮
+- `src/components/DocxViewer.vue`：DOCX 解析预览、文本复制、引用定位高亮
+- `src/components/ReferenceList.vue`：引用来源展示、折叠、选中、复制和定位入口
 
 接口封装：
 
@@ -214,14 +232,15 @@ npm run preview
 
 - 上传 PDF 后能显示当前文件、打开 PDF 预览。
 - PDF 问答只请求 detail 接口，并能展示 answer 和 references/citations。
+- 发送问题后立即出现 assistant loading，回答返回后替换为正式回答。
 - 点击带 `pageNumber` 的引用能跳转 PDF 页码。
 - 上传 Markdown 后能渲染标题、列表、代码块、引用块、表格。
-- Markdown 问答后引用能尽量滚动到对应标题附近。
+- Markdown 问答后引用能尽量滚动到对应标题或内容附近，并短暂高亮。
 - 上传 DOCX 后能解析段落、标题、表格并预览。
-- DOCX 问答后引用能尽量滚动到对应段落或章节附近。
+- DOCX 问答后引用能尽量滚动到对应段落、章节或内容附近，并短暂高亮。
 - answerMode 三种模式切换后，新提问携带对应英文 value。
-- 历史记录中的 user 消息只展示原始问题。
-- 复制 AI 回答、复制代码块、复制引用片段、复制 Markdown 原文、复制 DOCX 文本均可用。
+- 历史记录中的 user 消息只展示原始问题，打开历史后聊天区默认滚动到底部。
+- 复制 AI 回答、复制代码块、复制引用片段、复制 Markdown 原文、复制 DOCX 文本均可用，并显示 Toast。
 - 删除当前文档后，当前文件、预览和引用来源清空。
 - 上传不支持的文件类型时展示清晰提示。
 

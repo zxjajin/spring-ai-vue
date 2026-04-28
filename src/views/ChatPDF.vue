@@ -83,6 +83,7 @@
             :raw-text="documentText"
             :active-target="activeReference"
             @copy-document="copyCurrentDocument"
+            @locate-result="handleLocateResult"
           />
           <DocxViewer
             v-else-if="currentDocument.fileType === 'docx'"
@@ -91,6 +92,7 @@
             :active-target="activeReference"
             @text-ready="documentText = $event"
             @copy-document="copyCurrentDocument"
+            @locate-result="handleLocateResult"
           />
 
           <div class="chat-view">
@@ -122,7 +124,27 @@
                 :key="`${messageListVersion}-${index}-${message.role}`"
                 class="message-block"
               >
-                <ChatMessage :message="message" :is-stream="isStreaming && index === currentMessages.length - 1" />
+                <div v-if="message.isLoading" class="assistant-loading">
+                  <div class="loading-avatar">
+                    <DocumentTextIcon class="icon" />
+                  </div>
+                  <div class="loading-card">
+                    <div class="loading-title">正在检索文档</div>
+                    <div class="loading-subtitle">正在生成回答，请稍候</div>
+                    <div class="typing-dots" aria-hidden="true">
+                      <span></span>
+                      <span></span>
+                      <span></span>
+                    </div>
+                  </div>
+                </div>
+                <ChatMessage
+                  v-else
+                  :message="message"
+                  :is-stream="isStreaming && index === currentMessages.length - 1"
+                  @copied="handleMessageCopied"
+                  @copy-error="showToast('复制失败，请重试', 'error')"
+                />
                 <ReferenceList
                   v-if="message.citationsLoaded"
                   :items="message.citations || []"
@@ -165,6 +187,11 @@
         </section>
       </main>
     </div>
+    <Transition name="toast">
+      <div v-if="toast.visible" class="toast-message" :class="toast.type">
+        {{ toast.message }}
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -210,10 +237,17 @@ const activeCitationPage = ref(1)
 const activeReference = ref(null)
 const selectedReferenceKey = ref('')
 const pageScopedCitation = ref(null)
+const toast = ref({
+  visible: false,
+  message: '',
+  type: 'success'
+})
 const currentDocument = ref({
   fileName: '',
   fileType: ''
 })
+
+let toastTimer = null
 
 const supportedExtensions = ['pdf', 'md', 'markdown', 'docx']
 const answerMode = ref('interview')
@@ -362,8 +396,27 @@ const normalizeCitations = (detail = {}) => {
   return (references.length ? references : citations).map(normalizeCitation)
 }
 
-const notifySuccess = (message) => window.alert(message)
-const notifyError = (message) => window.alert(message)
+const showToast = (message, type = 'success') => {
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+  }
+  toast.value = {
+    visible: true,
+    message,
+    type
+  }
+  toastTimer = setTimeout(() => {
+    toast.value.visible = false
+  }, 1500)
+}
+
+const notifySuccess = (message) => showToast(message, 'success')
+const notifyError = (message) => showToast(message, 'error')
+
+const normalizeAnswerText = (answer) => String(answer || '')
+  .replace(/[ \t]+$/gm, '')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim()
 
 const adjustTextareaHeight = () => {
   const textarea = inputRef.value
@@ -372,11 +425,15 @@ const adjustTextareaHeight = () => {
   textarea.style.height = `${textarea.scrollHeight}px`
 }
 
-const scrollToBottom = async () => {
+const scrollChatToBottom = async () => {
   await nextTick()
-  if (messagesRef.value) {
-    messagesRef.value.scrollTop = messagesRef.value.scrollHeight
-  }
+  const el = messagesRef.value
+  if (!el) return
+
+  el.scrollTop = el.scrollHeight
+  setTimeout(() => {
+    el.scrollTop = el.scrollHeight
+  }, 80)
 }
 
 const resetDocumentState = () => {
@@ -477,6 +534,7 @@ const loadChat = async (chatId) => {
         : message.content,
       isMarkdown: message.role === 'assistant'
     }))
+    await scrollChatToBottom()
   } catch (error) {
     console.error('加载会话失败:', error)
     currentMessages.value.push({
@@ -485,6 +543,7 @@ const loadChat = async (chatId) => {
       timestamp: new Date(),
       isMarkdown: true
     })
+    await scrollChatToBottom()
   }
 
   await loadChatFile(id)
@@ -583,12 +642,32 @@ const triggerFileInput = () => {
   fileInputRef.value?.click()
 }
 
+const handleLocateResult = (located) => {
+  showToast(
+    located ? '已定位到引用附近' : '暂无法精确定位该片段，可复制后在文档中搜索',
+    located ? 'success' : 'warning'
+  )
+}
+
+const handleMessageCopied = ({ isUser } = {}) => {
+  showToast(isUser ? '已复制内容' : '已复制回答')
+}
+
 const selectReference = (citation, key) => {
   selectedReferenceKey.value = key
-  activeReference.value = citation
+  activeReference.value = {
+    ...citation,
+    locateNonce: Date.now()
+  }
   const pageNumber = Number(citation?.pageNumber)
   if (Number.isFinite(pageNumber) && pageNumber > 0) {
     activeCitationPage.value = pageNumber
+    showToast('已定位到引用附近')
+    return
+  }
+
+  if (!citation?.sectionTitle && !citation?.headingPath && citation?.paragraphIndex == null && !citation?.content) {
+    showToast('暂无法精确定位该片段，可复制后在文档中搜索', 'warning')
   }
 }
 
@@ -609,7 +688,7 @@ const clearPageScope = () => {
 
 const copyCitationSnippet = async (citation) => {
   try {
-    await copyText(citation?.content || citation?.snippet || '')
+    await copyText(citation?.cleanedContent || citation?.content || citation?.snippet || '')
     notifySuccess('引用片段已复制')
   } catch (error) {
     console.error('复制引用失败:', error)
@@ -654,6 +733,7 @@ const sendMessage = async () => {
 
   const rawInput = userInput.value.trim()
   const mode = answerMode.value || 'interview'
+  isStreaming.value = true
 
   currentMessages.value.push({
     role: 'user',
@@ -662,25 +742,28 @@ const sendMessage = async () => {
   })
   userInput.value = ''
   if (inputRef.value) inputRef.value.style.height = 'auto'
-  await scrollToBottom()
+  await scrollChatToBottom()
 
   const assistantMessageIndex = currentMessages.value.length
   currentMessages.value.push({
     role: 'assistant',
-    content: '',
+    content: '正在检索文档...\n\n正在生成回答...',
     timestamp: new Date(),
-    isMarkdown: true
+    isMarkdown: true,
+    isLoading: true
   })
+  await scrollChatToBottom()
 
   try {
-    isStreaming.value = true
     const detail = await requestAnswerDetail(rawInput, mode)
     currentMessages.value[assistantMessageIndex] = {
       ...currentMessages.value[assistantMessageIndex],
-      content: detail?.answer || '',
+      content: normalizeAnswerText(detail?.answer || ''),
+      isLoading: false,
       citations: normalizeCitations(detail),
       citationsLoaded: true
     }
+    await scrollChatToBottom()
   } catch (error) {
     console.error('问答失败:', error)
     currentMessages.value[assistantMessageIndex] = {
@@ -688,13 +771,15 @@ const sendMessage = async () => {
       content: '问答失败，请稍后重试。',
       timestamp: new Date(),
       isMarkdown: true,
+      isLoading: false,
       citations: [],
       citationsLoaded: true
     }
+    await scrollChatToBottom()
   } finally {
     isStreaming.value = false
     pageScopedCitation.value = null
-    await scrollToBottom()
+    await scrollChatToBottom()
   }
 }
 const deleteCurrentDocument = async () => {
@@ -1056,12 +1141,104 @@ onMounted(() => {
 
 .messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 1.5rem;
 }
 
 .message-block {
   margin-bottom: 1rem;
+}
+
+.assistant-loading {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.loading-avatar {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.55rem;
+  background: #f3f4f6;
+  color: #4b5563;
+
+  .icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+}
+
+.loading-card {
+  max-width: 80%;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem 1rem 1rem 0;
+  background: rgba(147, 51, 234, 0.07);
+  border: 1px solid rgba(147, 51, 234, 0.12);
+  color: #374151;
+}
+
+.loading-title {
+  font-weight: 700;
+  color: #4c1d95;
+}
+
+.loading-subtitle {
+  margin-top: 0.25rem;
+  font-size: 0.88rem;
+  color: #6b7280;
+}
+
+.typing-dots {
+  display: flex;
+  gap: 0.28rem;
+  margin-top: 0.6rem;
+
+  span {
+    width: 0.42rem;
+    height: 0.42rem;
+    border-radius: 999px;
+    background: #9333ea;
+    animation: typing-dot 1s infinite ease-in-out;
+
+    &:nth-child(2) {
+      animation-delay: 0.15s;
+    }
+
+    &:nth-child(3) {
+      animation-delay: 0.3s;
+    }
+  }
+}
+
+.messages :deep(.markdown-content) {
+  p {
+    margin: 0.35rem 0;
+  }
+
+  ul,
+  ol {
+    margin: 0.35rem 0;
+    padding-left: 1.35rem;
+  }
+
+  li {
+    margin: 0.16rem 0;
+  }
+
+  blockquote {
+    margin: 0.45rem 0;
+    padding: 0.55rem 0.8rem;
+  }
+
+  :not(pre) > code {
+    padding: 0.08em 0.28em;
+    line-height: 1.25;
+  }
 }
 
 .input-area {
@@ -1181,6 +1358,53 @@ onMounted(() => {
   to {
     transform: rotate(360deg);
   }
+}
+
+@keyframes typing-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.toast-message {
+  position: fixed;
+  right: 1.5rem;
+  top: 5.25rem;
+  z-index: 1000;
+  max-width: min(360px, calc(100vw - 2rem));
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.7rem;
+  background: rgba(17, 24, 39, 0.94);
+  color: #fff;
+  box-shadow: 0 14px 35px rgba(15, 23, 42, 0.22);
+  font-size: 0.9rem;
+
+  &.error {
+    background: rgba(153, 27, 27, 0.95);
+  }
+
+  &.warning {
+    background: rgba(146, 64, 14, 0.95);
+  }
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
 }
 
 @media (max-width: 1024px) {

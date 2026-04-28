@@ -36,7 +36,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['copy-document', 'text-ready'])
+const emit = defineEmits(['copy-document', 'text-ready', 'locate-result'])
 
 const contentRef = ref(null)
 const html = ref('')
@@ -77,6 +77,22 @@ const parseDocx = async (file) => {
 
 const normalize = (value) => String(value || '').trim().toLowerCase()
 
+const textTokens = (value) => normalize(value)
+  .replace(/[#>*_`-]/g, ' ')
+  .split(/\s+/)
+  .filter(token => token.length >= 4)
+  .slice(0, 8)
+
+const highlightNode = (node) => {
+  if (!node) return false
+  node.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  node.classList.add('located-reference')
+  setTimeout(() => {
+    node.classList.remove('located-reference')
+  }, 1500)
+  return true
+}
+
 const scrollToTarget = async () => {
   await nextTick()
   const target = props.activeTarget
@@ -86,16 +102,33 @@ const scrollToTarget = async () => {
     const paragraphs = Array.from(contentRef.value.querySelectorAll('p,li,td,h1,h2,h3,h4,h5,h6'))
     const index = Number(target.paragraphIndex)
     if (Number.isFinite(index) && paragraphs[index]) {
-      paragraphs[index].scrollIntoView({ behavior: 'smooth', block: 'center' })
+      highlightNode(paragraphs[index])
+      emit('locate-result', true)
       return
     }
   }
 
   const label = normalize(target.sectionTitle)
-  if (!label) return
-  const headings = Array.from(contentRef.value.querySelectorAll('h1,h2,h3,h4,h5,h6,strong'))
-  const match = headings.find(node => normalize(node.textContent).includes(label))
-  match?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (label) {
+    const headings = Array.from(contentRef.value.querySelectorAll('h1,h2,h3,h4,h5,h6,strong'))
+    const match = headings.find(node => normalize(node.textContent).includes(label))
+    if (highlightNode(match)) {
+      emit('locate-result', true)
+      return
+    }
+  }
+
+  const tokens = textTokens(target.content || target.cleanedContent || '')
+  if (!tokens.length) {
+    emit('locate-result', false)
+    return
+  }
+  const blocks = Array.from(contentRef.value.querySelectorAll('p,li,td,h1,h2,h3,h4,h5,h6,strong'))
+  const contentMatch = blocks.find(node => {
+    const text = normalize(node.textContent)
+    return tokens.some(token => text.includes(token))
+  })
+  emit('locate-result', highlightNode(contentMatch))
 }
 
 watch(() => props.file, parseDocx, { immediate: true })
@@ -199,6 +232,13 @@ watch(() => props.activeTarget, scrollToTarget, { deep: true })
     border: 1px solid #e5e7eb;
     padding: 0.65rem;
     vertical-align: top;
+  }
+
+  :deep(.located-reference) {
+    border-radius: 0.35rem;
+    background: rgba(250, 204, 21, 0.28);
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.18);
+    transition: background-color 0.3s ease, box-shadow 0.3s ease;
   }
 }
 </style>

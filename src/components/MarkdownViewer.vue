@@ -32,7 +32,7 @@ const props = defineProps({
   }
 })
 
-defineEmits(['copy-document'])
+const emit = defineEmits(['copy-document', 'locate-result'])
 
 marked.setOptions({
   breaks: true,
@@ -51,6 +51,22 @@ const html = computed(() => {
 
 const normalize = (value) => String(value || '').trim().toLowerCase()
 
+const textTokens = (value) => normalize(value)
+  .replace(/[#>*_`-]/g, ' ')
+  .split(/\s+/)
+  .filter(token => token.length >= 4)
+  .slice(0, 8)
+
+const highlightNode = (node) => {
+  if (!node) return false
+  node.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  node.classList.add('located-reference')
+  setTimeout(() => {
+    node.classList.remove('located-reference')
+  }, 1500)
+  return true
+}
+
 const scrollToHeading = async () => {
   await nextTick()
   const target = props.activeTarget
@@ -61,11 +77,27 @@ const scrollToHeading = async () => {
     Array.isArray(target.headingPath) ? target.headingPath[target.headingPath.length - 1] : target.headingPath
   ].filter(Boolean).map(normalize)
 
-  if (!labels.length) return
-
   const headings = Array.from(contentRef.value.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-  const match = headings.find(node => labels.some(label => normalize(node.textContent).includes(label)))
-  match?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const match = labels.length
+    ? headings.find(node => labels.some(label => normalize(node.textContent).includes(label)))
+    : null
+  if (highlightNode(match)) {
+    emit('locate-result', true)
+    return
+  }
+
+  const tokens = textTokens(target.content || target.cleanedContent || '')
+  if (!tokens.length) {
+    emit('locate-result', false)
+    return
+  }
+
+  const blocks = Array.from(contentRef.value.querySelectorAll('p,li,td,blockquote,pre,h1,h2,h3,h4,h5,h6'))
+  const contentMatch = blocks.find(node => {
+    const text = normalize(node.textContent)
+    return tokens.some(token => text.includes(token))
+  })
+  emit('locate-result', highlightNode(contentMatch))
 }
 
 watch(() => props.activeTarget, scrollToHeading, { deep: true })
@@ -190,6 +222,13 @@ watch(() => props.activeTarget, scrollToHeading, { deep: true })
 
   :deep(th) {
     background: #f3f4f6;
+  }
+
+  :deep(.located-reference) {
+    border-radius: 0.35rem;
+    background: rgba(250, 204, 21, 0.28);
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.18);
+    transition: background-color 0.3s ease, box-shadow 0.3s ease;
   }
 }
 </style>
