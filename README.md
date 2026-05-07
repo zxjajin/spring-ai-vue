@@ -34,6 +34,8 @@ Document Chat v2.1.1：多格式文档问答 + 流式回答 + 引用展示 + 体
 - 支持引用复制、引用定位、引用卡片折叠 / 展开。
 - Markdown / DOCX 没有 `pageNumber` 时，仍可通过 `sectionTitle`、`headingPath`、`paragraphIndex`、`chunkIndex` 展示引用位置。
 
+前端支持“流式回答”和“引用模式”两种问答方式。开启流式回答时调用 `/ai/document/chat`，通过 `fetch` + `ReadableStream` 逐段展示 answer；关闭流式回答时调用 `/ai/document/chat/detail`，一次性返回 answer 与 `references/citations`。前端不会在同一次正常提问中同时调用 stream 和 detail，避免重复生成回答。
+
 ### 流式回答
 
 - 开启“流式回答”时调用 `GET /ai/document/chat`。
@@ -137,11 +139,11 @@ Document Chat v2.1.1：多格式文档问答 + 流式回答 + 引用展示 + 体
 
 `GET /ai/document/chat?prompt=xxx&chatId=xxx&answerMode=interview`
 
-流式问答接口，流式开启时调用。返回文本流，前端使用 `fetch` + `ReadableStream` 逐 chunk 渲染 answer。
+文档流式问答接口，流式回答开启时调用，返回文本流。
 
 `GET /ai/document/chat/detail?prompt=xxx&chatId=xxx&answerMode=interview`
 
-非流式详细问答接口，流式关闭时调用。返回 `answer` + `references/citations`。
+文档详细问答接口，流式回答关闭时调用，返回 `answer` + `references/citations`。
 
 `GET /ai/document/file/{chatId}`
 
@@ -288,16 +290,7 @@ Document Chat：
 
 ### v2.1.1
 
-- 流式回答。
-- 流式开关。
-- 停止生成。
-- 历史会话滚到底。
-- `bottomAnchorRef` 补滚。
-- Toast 替代 alert。
-- Toast 位置修复。
-- 中文乱码修复。
-- 暗色模式适配。
-- 引用卡片优化。
+接入 `/ai/document/chat` 流式回答、流式回答开关、停止生成、历史会话滚到底、`bottomAnchorRef` 补滚、Toast 替代 alert、Toast 位置修复、中文乱码修复、暗色模式适配。
 
 ## 常见问题
 
